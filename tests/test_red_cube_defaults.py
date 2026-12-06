@@ -42,7 +42,7 @@ class RedCubeDefaults(unittest.TestCase):
         self.assertIn('local/so101_red_cube_blue_box', wrapper)
         self.assertIn('data/red_cube_blue_box', wrapper)
         self.assertIn('outputs/train/act', wrapper)
-        self.assertIn('--steps=3000', wrapper)
+        self.assertIn('--steps=30000', wrapper)
 
     def test_unified_evaluation_targets_red_cube(self):
         cfg = parse_args(['--policy', 'act', '--checkpoint', '/tmp/missing-model',

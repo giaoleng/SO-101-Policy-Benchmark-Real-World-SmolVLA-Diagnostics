@@ -346,7 +346,7 @@ python scripts/convert_lerobot_dataset_v21_to_v30_local.py \
 
 | 参数 | ACT | Diffusion Policy | SmolVLA |
 |---|---:|---:|---:|
-| Training Steps | 3,000 | 3,000 | 3,000 |
+| Training Steps | 30,000 | 30,000 | 30,000 |
 | Batch Size | 64 | 64 | 64 |
 | Learning Rate | 1e-4 | 1e-4 | 1e-4 |
 | Training Seed | 42 | 42 | 42 |
@@ -364,7 +364,7 @@ lerobot-train \
   --dataset.root=data/red_cube_blue_box \
   --policy.type=act \
   --policy.chunk_size=10 --policy.n_action_steps=10 --policy.optimizer_lr=1e-4 --policy.optimizer_lr_backbone=1e-4 \
-  --steps=3000 --batch_size=64 --seed=42 \
+  --steps=30000 --batch_size=64 --seed=42 \
   --policy.device=cuda \
   --policy.push_to_hub=false \
   --output_dir=outputs/train/act
@@ -375,7 +375,7 @@ lerobot-train \
   --dataset.root=data/red_cube_blue_box \
   --policy.type=diffusion \
   --policy.horizon=16 --policy.n_action_steps=10 --policy.n_obs_steps=2 --policy.drop_n_last_frames=5 --policy.optimizer_lr=1e-4 \
-  --steps=3000 --batch_size=64 --seed=42 \
+  --steps=30000 --batch_size=64 --seed=42 \
   --policy.device=cuda \
   --policy.push_to_hub=false \
   --output_dir=outputs/train/diffusion
@@ -385,7 +385,7 @@ lerobot-train \
   --policy.path=lerobot/smolvla_base \
   --rename_map='{"observation.images.front":"observation.images.camera1","observation.images.wrist":"observation.images.camera2"}' \
   --policy.chunk_size=10 --policy.n_action_steps=10 --policy.optimizer_lr=1e-4 --policy.num_steps=10 \
-  --steps=3000 --batch_size=64 --seed=42 \
+  --steps=30000 --batch_size=64 --seed=42 \
   --dataset.repo_id=local/so101_red_cube_blue_box \
   --dataset.root=data/red_cube_blue_box \
   --policy.device=cuda \

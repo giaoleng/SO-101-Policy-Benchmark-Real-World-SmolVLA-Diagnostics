@@ -13,7 +13,7 @@ so101_execute lerobot-train \
   "--policy.push_to_hub=false" \
   "--output_dir=${OUTPUT_DIR:-${SO101_REPO_ROOT}/outputs/train/act}" \
   "--job_name=${JOB_NAME:-so101_act}" \
-  "--steps=${TRAIN_STEPS:-3000}" \
+  "--steps=${TRAIN_STEPS:-30000}" \
   "--batch_size=${BATCH_SIZE:-64}" \
   "--policy.chunk_size=10" \
   "--policy.n_action_steps=10" \
