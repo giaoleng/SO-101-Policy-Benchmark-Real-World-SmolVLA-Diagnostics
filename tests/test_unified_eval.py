@@ -145,6 +145,17 @@ class UnifiedEvaluation(unittest.TestCase):
         self.assertEqual(targets, ("observation.images.camera1", "observation.images.camera2"))
         self.assertEqual(mapping[source[1]], targets[1])
 
+    def test_seed_inference_sets_all_rngs(self):
+        from unittest.mock import Mock, patch
+        np, torch = Mock(), Mock()
+        torch.cuda.is_available.return_value = True
+        with patch("random.seed") as python_seed:
+            runner.seed_inference(42, np, torch)
+        python_seed.assert_called_once_with(42)
+        np.random.seed.assert_called_once_with(42)
+        torch.manual_seed.assert_called_once_with(42)
+        torch.cuda.manual_seed_all.assert_called_once_with(42)
+
     def test_cannot_mix_camera_features(self):
         with self.assertRaises(SystemExit):
             runner.parse_args(["--policy", "act", "--checkpoint", "/tmp/ckpt",

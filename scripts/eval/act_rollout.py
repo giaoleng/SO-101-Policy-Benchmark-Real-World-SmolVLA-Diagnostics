@@ -57,7 +57,8 @@ class StageTracker:
 
 
 def run_evaluation(env, select_action, reset_policy, *, num_trials, hz, timeout_s,
-                   seed=42, timeout_clock='wall', record=None, clock=time.monotonic, policy_name='act'):
+                   seed=42, timeout_clock='wall', record=None, clock=time.monotonic, policy_name='act',
+                   seed_policy=None):
     """select_action返回(action, inference_ms)，不承担模型归一化或动作转换。"""
     if num_trials < 0 or hz <= 0 or not math.isfinite(timeout_s) or timeout_s <= 0:
         raise ValueError('num_trials必须非负，hz和timeout_s必须为正')
@@ -70,6 +71,8 @@ def run_evaluation(env, select_action, reset_policy, *, num_trials, hz, timeout_
     while num_trials == 0 or completed < num_trials:
         episode_seed = seed + completed
         env.reset(seed=episode_seed)
+        if seed_policy is not None:
+            seed_policy(episode_seed)
         reset_policy()
         start_wall = clock()
         start_sim = env.env.get_sim_time()

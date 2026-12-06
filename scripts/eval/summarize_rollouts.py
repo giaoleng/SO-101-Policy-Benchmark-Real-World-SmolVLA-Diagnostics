@@ -38,8 +38,10 @@ def percentile(values: list[float], percent: float) -> float | None:
     return data[lo] * (hi - pos) + data[hi] * (pos - lo) if lo != hi else data[lo]
 
 
-def summarize(events: list[dict]) -> list[dict]:
+def summarize(events: list[dict], *, strict=False) -> list[dict]:
     groups = defaultdict(list)
+    identities = defaultdict(list)
+    seen = set()
     for idx, event in enumerate(events, 1):
         if not isinstance(event, dict) or not isinstance(event.get("policy"), str) or not event["policy"].strip() or not isinstance(event.get("success"), bool):
             raise ValueError(f"line {idx}: policy (string) and success (boolean) are required")
@@ -60,11 +62,51 @@ def summarize(events: list[dict]) -> list[dict]:
         if "completed" in event and not isinstance(event["completed"], bool):
             raise ValueError(f"line {idx}: completed must be a boolean")
         if event.get("completed", True):
-            groups[(event["policy"], event.get("split", "all"))].append(event)
+            policy, split = event["policy"], event.get("split", "all")
+            # 旧日志可作普通汇总；严格模式必须有权重及配置指纹。
+            identity = tuple(event.get(k) for k in (
+                "checkpoint", "checkpoint_sha256", "checkpoint_config_sha256"))
+            for key, value in zip(("checkpoint", "checkpoint_sha256", "checkpoint_config_sha256"), identity):
+                if value is not None and (not isinstance(value, str) or not value.strip()):
+                    raise ValueError(f"line {idx}: invalid {key}")
+            if strict and (not identity[1] or not identity[2]):
+                raise ValueError(f"line {idx}: strict mode requires checkpoint fingerprints")
+            for previous in identities[policy]:
+                # 路径可以不同；若有权重指纹则按内容判断身份。
+                if previous[1] and identity[1]:
+                    if previous[1] != identity[1] or previous[2] != identity[2]:
+                        raise ValueError(f"{policy}: mixed checkpoint weights/configurations")
+                elif previous != identity:
+                    raise ValueError(f"{policy}: mixed or unverifiable checkpoint identity")
+            if identity not in identities[policy]:
+                identities[policy].append(identity)
+            for field in ("episode", "seed", "evaluation_seed"):
+                if field in event and (type(event[field]) is not int or event[field] < 0):
+                    raise ValueError(f"line {idx}: invalid {field}")
+            if strict and not all(field in event for field in ("episode", "seed", "evaluation_seed")):
+                raise ValueError(f"line {idx}: strict mode requires episode and seed metadata")
+            if "episode" in event:
+                token = (policy, split, event["episode"])
+                if token in seen:
+                    raise ValueError(f"line {idx}: duplicate episode {token}")
+                seen.add(token)
+            if "seed" in event:
+                token = (policy, split, "seed", event["seed"])
+                if token in seen:
+                    raise ValueError(f"line {idx}: duplicate episode seed {token}")
+                seen.add(token)
+            groups[(policy, split)].append(event)
 
     output = []
     for (policy, split), items in sorted(groups.items()):
         n = len(items)
+        if strict:
+            if split not in ("id", "ood") or n != 100:
+                raise ValueError(f"{policy}/{split}: expected exactly 100 scored ID/OOD episodes")
+            if {e["episode"] for e in items} != set(range(100)):
+                raise ValueError(f"{policy}/{split}: invalid episode indices")
+            if any(e["evaluation_seed"] != 42 or e["seed"] != 42 + e["episode"] for e in items):
+                raise ValueError(f"{policy}/{split}: expected evaluation seed 42 and sequential episode seeds")
         wins = sum(e["success"] for e in items)
         lower, upper = wilson_interval(wins, n)
         complete = [float(e["completion_time_s"]) for e in items if e["success"] and isinstance(e.get("completion_time_s"), (int, float))]
@@ -99,6 +141,7 @@ def summarize(events: list[dict]) -> list[dict]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="Local rollout JSONL file")
+    parser.add_argument("--strict", action="store_true", help="Require 100 scored episodes per group, seed 42 and checkpoint fingerprints")
     parser.add_argument("--csv", type=Path, help="Save anonymous aggregate CSV (opt-in)")
     args = parser.parse_args()
     events = []
@@ -111,7 +154,10 @@ def main() -> None:
                     raise SystemExit(f"Invalid JSON on line {line_num}: {exc}") from exc
     if not events:
         raise SystemExit("No episodes found")
-    result = summarize(events)
+    try:
+        result = summarize(events, strict=args.strict)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not result:
         raise SystemExit("No completed episodes found")
     print(json.dumps(result, ensure_ascii=False, indent=2))

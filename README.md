@@ -338,9 +338,11 @@ python scripts/convert_lerobot_dataset_v21_to_v30_local.py \
 
 | 模型 | 核心架构 | 初始化方式 | 输入模态 | 训练入口 / 命令 |
 | :--- | :--- | :--- | :--- | :--- |
-| **ACT** | Transformer + Action Chunking | 随机初始化 | 双路图像 + 机器人状态 | `python scripts/train/train_act.py` |
-| **Diffusion Policy** | 条件扩散去噪生成动作序列 | 随机初始化 | 双路图像 + 机器人状态 | `bash scripts/train/train_diffusion.sh` |
-| **SmolVLA** | 视觉-语言-动作大模型 | 预训练权重 `lerobot/smolvla_base` | 双路图像 + 状态 + 文本指令 | `bash scripts/train/finetune_smolvla.sh` |
+| **ACT** | Transformer + Action Chunking | ImageNet 预训练 ResNet18 + 随机初始化策略网络 | 双路图像 + 六维末端位姿 | `python scripts/train/train_act.py` |
+| **Diffusion Policy** | 条件扩散去噪生成动作序列 | 随机初始化 | 双路图像 + 六维末端位姿 | `bash scripts/train/train_diffusion.sh` |
+| **SmolVLA** | 视觉-语言-动作大模型 | 预训练权重 `lerobot/smolvla_base` | 双路图像 + 六维末端位姿 + 文本指令 | `bash scripts/train/finetune_smolvla.sh` |
+
+仿真状态为末端位姿 `[x, y, z, roll, pitch, yaw]`，动作是五个绝对关节弧度与夹爪闭合比例。真机状态为五个关节角度（度）和夹爪标定百分比，动作采用相同真机关节单位；两者均为六维但语义不同。ACT 初始化依据 [LeRobot 0.5.1 默认配置](https://github.com/huggingface/lerobot/blob/v0.5.1/src/lerobot/policies/act/configuration_act.py)。
 
 统一复现配置如下。ACT 的 Python 入口委托同一个 Shell 训练脚本，避免维护两套参数。以下配置用于统一训练入口，不替代历史 Checkpoint 的运行记录。
 
@@ -411,7 +413,7 @@ ID 与 OOD 采样区域沿 X 方向相隔 1 cm，互不重叠。
 环境重置时会在指定范围内同时随机采样**全部四个可移动方块（红色目标及蓝、绿、黄色干扰块）**，而不是只改变红色目标的位置；蓝色收纳盒固定于 (0.25, -0.12, 0.80) m。采样还会受到机械臂近似可达范围、收纳盒排除区和物体间距约束。因此，本实验的 OOD 定义为**目标物体与干扰物整体场景布局的空间分布变化（Spatial Layout Generalization）**，该定义同时覆盖目标与干扰物的位置变化。
 
 
-三种策略均使用相同的 ID/OOD 采样参数、随机种子 42、每种分布 100 个回合及统一成功判定。代码目前只拒绝与默认 ID 完全相同的 OOD 参数，不能自动证明其与训练位置无重叠。
+三种策略均使用相同的 ID/OOD 采样参数、环境基础随机种子 42、每种分布 100 个回合及统一成功判定。复现评测在每个回合用 `42 + episode` 同步设置 Python、NumPy、PyTorch 与 CUDA 随机种子；不保证跨设备逐位确定性。代码目前只拒绝与默认 ID 完全相同的 OOD 参数，不能自动证明其与训练位置无重叠。
 - **成功判定标准**：红色目标方块完整进入蓝色收纳盒内部、曾被抬升超过初始高度 3.5 cm、与收纳盒接触、夹爪已张开、夹爪尖端高于盒壁顶部 1.5 cm 且夹爪与方块无接触。
 
 使用统一评测脚本 `scripts/eval/eval_mujoco.py` 运行三类模型并导出结构化 JSONL 与 CSV 统计：
@@ -453,7 +455,7 @@ python scripts/eval/eval_mujoco.py \
 
 # 汇总评测日志为 CSV 指标表
 python scripts/eval/summarize_rollouts.py outputs/eval/act_id_seed42.jsonl \
-  --csv outputs/eval/act_id_seed42.csv
+  --strict --csv outputs/eval/act_id_seed42.csv
 ```
 
 > `--front-feature` 与 `--wrist-feature` 指定训练数据相机键，默认 Front/Wrist；SmolVLA 自动对齐 `camera1` / `camera2`，自定义映射可通过 `--rename-map` 指定。旧 Top/Side 数据需显式选择相应相机配置。无保存处理器时可用 `--processors dataset` 从本地统计量构建处理器。ACT 默认训练输出 `outputs/train/act/checkpoints/last/pretrained_model`，部署兼容入口使用同一统一评测器。
@@ -660,7 +662,7 @@ Baseline 与 Improved 使用相同的真机环境、相机与复位方式，每�
 | OOD: Unseen Color | 15 | **绿色 Cube**，仅用于 OOD |
 | OOD: Distractors | 15 | 方块置于标准位置，存在干扰物 |
 
-推理通过 `RealPolicyRunner` 调用 `policy.select_action(...)`；当前控制参数来自 `configs/real/so101.yaml`：**30 Hz 控制频率、45 秒单回合上限、最多 1350 步、推理超时 1 秒**。相机采集为 640×480、30 FPS。真机默认使用 CUDA GPU 推理。真机统一复现参数采用 [SmolVLA 官方基础模型配置](https://huggingface.co/lerobot/smolvla_base/blob/main/config.json)：Flow Sampling `num_steps=10`、Action Chunk `chunk_size=50`、`n_action_steps=50`。训练入口显式设置这些值，正式评测入口校验加载的 Checkpoint 配置。历史 Checkpoint 实际值以其配置文件为准。
+推理通过 `RealPolicyRunner` 调用 `policy.select_action(...)`；当前控制参数来自 `configs/real/so101.yaml`：**30 Hz 目标控制频率、45 秒单回合上限、最多 1350 步、推理超时 1 秒**。相机采集配置为 640×480、30 FPS。真机默认使用 CUDA GPU 推理；实际控制频率受动作块生成、相机读取和通信延迟影响，以运行日志为准。真机统一复现参数采用 [SmolVLA 官方基础模型配置](https://huggingface.co/lerobot/smolvla_base/blob/main/config.json)：Flow Sampling `num_steps=10`、Action Chunk `chunk_size=50`、`n_action_steps=50`。训练入口显式设置这些值，正式评测入口校验加载的 Checkpoint 配置。历史 Checkpoint 实际值以其配置文件为准。
 
 ```bash
 # 先预览 ID 测试计划
