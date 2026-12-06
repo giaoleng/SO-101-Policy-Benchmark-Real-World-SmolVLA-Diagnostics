@@ -1,7 +1,7 @@
 # SO-101常见双USB相机参考配置；LeRobot 0.5.1。
 # 路径按仓库根目录解析，设备编号和标定内容取决于具体机械臂。
 robot:
-  # 当前用于离线配置/代码检查；重新拿到设备并核对后再设true。
+  # 真机安全确认开关：完成设备检查与标定后启用。
   hardware_confirmed: false
   port: /dev/ttyACM0
   id: so101_follower
@@ -24,7 +24,7 @@ policy:
   type: smolvla  # 真机当前实验仅使用 SmolVLA
   checkpoint: ./checkpoints/real_smolvla/pretrained_model  # 部署前替换为本机已训练并核验的权重路径
   dataset_root: ./data/real_so101
-  device: cpu
+  device: cuda
   # 真机训练和推理必须共用此语义；不自动转换MuJoCo关节弧度。
   action_semantics: so101_degrees_gripper_percent
   processors: saved  # saved:加载checkpoint中的processor；dataset:用本地stats重建
@@ -35,13 +35,13 @@ conditioning:
   targets:
     cube: Pick up the cube and place it in the cup.
 control:
-  fps: 20
+  fps: 30
   duration_s: 45  # 单次部署运行时长上限；正式对照的场景与次数由 study_protocol.py 定义
-  max_steps: 900
+  max_steps: 1350
   inference_timeout_s: 1.0
   max_observation_age_s: 1.2
   stop_file: ./outputs/real/STOP
-  # 五臂关节为仓库SO-101 MJCF范围转换后的参考值，不是租用机器的标定限位。
+  # 五臂关节为仓库SO-101 MJCF范围转换后的参考值，不能替代实际硬件标定限位。
   # 真机臂关节单位deg；夹爪单独使用驱动标定百分比0..100。
   joint_limits_source: asset/so_arm100/SO101/so101_body.xml
   joint_limits:

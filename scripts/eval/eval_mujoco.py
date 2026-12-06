@@ -35,10 +35,11 @@ def parse_args(argv=None):
     p.add_argument("--processors", choices=("saved", "dataset"), default="saved",
                    help="saved: 使用本地 processor JSON；dataset: 从 meta/stats.json 重建")
     p.add_argument("--device", choices=("cuda", "cpu", "auto"), default="auto")
-    p.add_argument("--top-feature", default="observation.image",
-                   help="俯视图在训练数据中的特征键")
-    p.add_argument("--wrist-feature", default="observation.wrist_image",
-                   help="侧视图在训练数据中的特征键")
+    p.add_argument("--front-feature", "--top-feature", dest="top_feature", default="observation.images.front",
+                   help="第一相机在训练数据中的特征键；旧参数名仍兼容")
+    p.add_argument("--wrist-feature", default="observation.images.wrist",
+                   help="第二相机在训练数据中的特征键")
+    p.add_argument("--rename-map", type=json.loads, help="数据集相机键到 Checkpoint 输入键的 JSON 映射")
     p.add_argument("--action-semantics", choices=(ACTION_SEMANTICS,), default=None,
                    help="显式确认模型输出为绝对关节弧度+夹爪闭合比例；不支持隐式单位转换")
     p.add_argument("--task", default="Pick up the red cube and place it in the blue box.")
@@ -53,9 +54,10 @@ def parse_args(argv=None):
     p.add_argument("--spawn-z-max", type=float, default=0.815)
     p.add_argument("--spawn-min-dist", type=float, default=0.04)
     p.add_argument("--spawn-fallback-min-dist", type=float, default=0.1)
+    p.add_argument("--camera-profile", choices=("legacy_top_side", "front_wrist"), default="front_wrist")
     p.add_argument("--spawn-xy-margin", type=float, default=0.0)
-    p.add_argument("--num-trials", type=int, default=20)
-    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--num-trials", type=int, default=100)
+    p.add_argument("--seed", type=int, default=42)
     p.add_argument("--hz", type=int, default=20)
     p.add_argument("--timeout-s", type=float, default=60.0)
     p.add_argument("--timeout-clock", choices=("sim", "wall"), default="sim")
@@ -90,6 +92,30 @@ def parse_args(argv=None):
     if a.output is None:
         a.output = (ROOT / "outputs/eval" / f"{a.policy}_{a.split}_seed{a.seed}.jsonl").resolve()
     return a
+
+
+def camera_mapping(policy_cfg, dataset_info, *, policy_name, top_feature, wrist_feature, rename_map=None):
+    source = (top_feature, wrist_feature)
+    features = dataset_info["features"]
+    if not set(source) <= features.keys() and source == ("observation.images.front", "observation.images.wrist"):
+        alternatives = [pair for pair in (
+            ("observation.images.top", "observation.images.wrist"),
+            ("observation.image", "observation.wrist_image"),
+        ) if set(pair) <= features.keys()]
+        if len(alternatives) == 1:
+            source = alternatives[0]
+    model_inputs = policy_cfg.get("input_features", {})
+    if rename_map is None:
+        if policy_name == "smolvla" and {"observation.images.camera1", "observation.images.camera2"} <= model_inputs.keys():
+            rename_map = dict(zip(source, ("observation.images.camera1", "observation.images.camera2")))
+        else:
+            rename_map = {}
+    if not isinstance(rename_map, dict) or set(rename_map) - set(source):
+        raise ValueError("相机映射只能包含两个实际数据集相机键")
+    targets = tuple(rename_map.get(key, key) for key in source)
+    if len(set(targets)) != 2:
+        raise ValueError("两路相机不能映射到相同模型输入")
+    return source, targets, rename_map
 
 
 def check_schema(policy_cfg, dataset_info, *, policy_name, top_feature, wrist_feature):
@@ -159,11 +185,22 @@ class PolicyAdapter:
         ckpt = args.checkpoint
         info = json.loads((args.dataset_root / "meta/info.json").read_text(encoding="utf-8"))
         cfg = json.loads((ckpt / "config.json").read_text(encoding="utf-8"))
-        self.features = check_schema(cfg, info, policy_name=args.policy,
-                                     top_feature=args.top_feature, wrist_feature=args.wrist_feature)
+        source, targets, self.rename_map = camera_mapping(
+            cfg, info, policy_name=args.policy, top_feature=args.top_feature,
+            wrist_feature=args.wrist_feature, rename_map=args.rename_map)
+        if args.camera_profile == "front_wrist" and source != ("observation.images.front", "observation.images.wrist"):
+            raise ValueError("旧相机数据需明确选择对应物理视角；不得静默切换为 Front/Wrist")
+        mapped = dict(info["features"])
+        for src, dst in zip(source, targets, strict=True):
+            if src != dst and src in mapped:
+                if dst in mapped:
+                    raise ValueError(f"重复模型相机特征: {dst}")
+                mapped[dst] = mapped.pop(src)
+        self.features = check_schema(cfg, {**info, "features": mapped}, policy_name=args.policy,
+                                      top_feature=targets[0], wrist_feature=targets[1])
         self.state_names = self.features["observation.state"]["names"]
         self.in_features = {key: self.features[key] for key in cfg["input_features"]}
-        self.image_keys = (args.top_feature, args.wrist_feature)
+        self.image_keys = targets
         for key in self.image_keys:
             if self.features[key]["shape"][0] <= 0 or self.features[key]["shape"][1] <= 0:
                 raise ValueError(f"图像尺寸必须为正数: {key}")
@@ -191,7 +228,7 @@ class PolicyAdapter:
         else:
             stats_file = args.dataset_root / "meta/stats.json"
             stats = json.loads(stats_file.read_text(encoding="utf-8"))
-            tensor_stats = {k: {n: torch.as_tensor(v) for n, v in item.items()} for k, item in stats.items()}
+            tensor_stats = {self.rename_map.get(k, k): {n: torch.as_tensor(v) for n, v in item.items()} for k, item in stats.items()}
             self.pre, self.post = make_pre_post_processors(self.policy.config, dataset_stats=tensor_stats)
 
     def reset(self):
@@ -259,6 +296,7 @@ def main(argv=None):
         spawn_min_dist=args.spawn_min_dist,
         spawn_xy_margin=args.spawn_xy_margin,
         spawn_fallback_min_dist=args.spawn_fallback_min_dist,
+        camera_profile=args.camera_profile,
     )
     recorder = None
     try:
@@ -275,6 +313,7 @@ def main(argv=None):
             "task": args.task, "control_hz": args.hz, "timeout_s": args.timeout_s,
             "action_semantics": args.action_semantics, "processors": args.processors,
             "top_feature": args.top_feature, "wrist_feature": args.wrist_feature,
+            "camera_profile": args.camera_profile,
             "git_commit": commit, "working_tree_dirty": dirty, "source_sha256": checksums,
             "model_type": args.policy, "device": str(adapter.device),
             "spawn_ranges": {"x": [args.spawn_x_min, args.spawn_x_max],

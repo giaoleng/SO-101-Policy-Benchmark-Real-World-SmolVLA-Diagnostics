@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixed-budget SO-101 SmolVLA study protocol; offline planning only.
+"""Generate SO-101 SmolVLA demonstration and evaluation protocols.
 
 The named positions are labels, not borrowed physical coordinates. The operator must
 measure and mark their own safe workspace before any collection or rollout.

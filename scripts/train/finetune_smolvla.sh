@@ -23,10 +23,35 @@ cmd=(lerobot-train
   "--policy.push_to_hub=false"
   "--output_dir=${OUTPUT_DIR:-${SO101_REPO_ROOT}/outputs/train/smolvla}"
   "--job_name=${JOB_NAME:-so101_smolvla}"
-  "--steps=${TRAIN_STEPS:-20000}"
-  "--batch_size=${BATCH_SIZE:-2}"
+  "--steps=${TRAIN_STEPS:-30000}"
+  "--batch_size=${BATCH_SIZE:-64}"
+  "--policy.chunk_size=10"
+  "--policy.n_action_steps=10"
+  "--policy.optimizer_lr=1e-4"
+  "--policy.num_steps=10"
+  "--seed=${TRAIN_SEED:-42}"
 )
-if [[ -n "${SMOLVLA_RENAME_MAP:-}" ]]; then
-  cmd+=("--rename_map=${SMOLVLA_RENAME_MAP}")
+# 默认将双相机映射至基础模型的 camera1/camera2。
+if [[ -z "${SMOLVLA_RENAME_MAP:-}" ]]; then
+  if [[ "$SO101_DRY_RUN" == 1 ]]; then
+    SMOLVLA_RENAME_MAP='{"observation.images.front":"observation.images.camera1","observation.images.wrist":"observation.images.camera2"}'
+  else
+    SMOLVLA_RENAME_MAP="$(python - "$DATASET_ROOT/meta/info.json" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    features = json.load(stream)["features"]
+pairs = (
+    ("observation.images.front", "observation.images.wrist"),
+    ("observation.images.top", "observation.images.wrist"),
+    ("observation.image", "observation.wrist_image"),
+)
+matches = [pair for pair in pairs if set(pair) <= features.keys()]
+if len(matches) != 1:
+    raise SystemExit("无法唯一确定双相机特征，请显式提供 SMOLVLA_RENAME_MAP")
+print(json.dumps(dict(zip(matches[0], ("observation.images.camera1", "observation.images.camera2")))))
+PY
+)"
+  fi
 fi
+cmd+=("--rename_map=${SMOLVLA_RENAME_MAP}")
 so101_execute "${cmd[@]}" "${SO101_EXTRA_ARGS[@]}"

@@ -72,14 +72,18 @@ def load_all_parquet_episodes(root: Path):
         table = pq.read_table(path)
         cols = table.to_pydict()
 
-        obs_image = _decode_image_column(cols["observation.image"])
-        wrist_image = _decode_image_column(cols["observation.wrist_image"])
+        front_wrist = "observation.images.front" in cols
+        front_key, wrist_key = (("observation.images.front", "observation.images.wrist")
+                                if front_wrist else ("observation.image", "observation.wrist_image"))
+        obs_image = _decode_image_column(cols[front_key])
+        wrist_image = _decode_image_column(cols[wrist_key])
         action = np.stack(cols["action"])
         obj_init = np.stack(cols["obj_init"])
         spawn_block_xyz = np.stack(cols["spawn.block_xyz"])
 
         episodes.append({
             "source_path": path,
+            "camera_profile": "front_wrist" if front_wrist else "legacy_top_side",
             "observation.image": obs_image,
             "observation.wrist_image": wrist_image,
             "action": action,
@@ -161,6 +165,7 @@ def main():
             env.step(act)
 
             # 将图像送入覆盖缓冲区
+            env.camera_profile = data["camera_profile"]
             rgb_top = data["observation.image"][step]
             rgb_front = data["observation.wrist_image"][step]
             env.rgb_agent = rgb_top

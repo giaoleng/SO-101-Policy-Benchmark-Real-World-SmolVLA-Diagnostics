@@ -1,11 +1,5 @@
 #!/usr/bin/env python
-"""
-Roll out a trained ACT policy in the MuJoCo SO-101 pick-and-place environment.
-
-Students should be able to:
-- drop a checkpoint folder on disk (e.g. checkpoints/act_red_cube_blue_box/)
-- run this script without editing code
-"""
+"""ACT 部署入口：统一使用 LeRobot 闭环评测器。"""
 
 import argparse
 import json
@@ -14,28 +8,19 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-import torch
-import torchvision
-from PIL import Image
+import math
 import yaml
 
 # 获取项目根目录（scripts/的父目录）
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from lerobot.datasets.lerobot_dataset import LeRobotDatasetMetadata
-from lerobot.policies.act.configuration_act import ACTConfig
-from lerobot.policies.act.modeling_act import ACTPolicy
-from lerobot.configs.types import FeatureType, NormalizationMode, PolicyFeature
-from mujoco_env.y_env import SimpleEnv
-from huggingface_hub import hf_hub_download
-from scripts.eval.act_rollout import JsonlRecorder, run_evaluation
+from scripts.eval.eval_mujoco import ACTION_SEMANTICS, main as evaluate
 
 
 @dataclass
 class DeployConfig:
-    checkpoint: str = str(PROJECT_ROOT / "checkpoints" / "act_red_cube_blue_box")
+    checkpoint: str = str(PROJECT_ROOT / "outputs" / "train" / "act" / "checkpoints" / "last" / "pretrained_model")
     dataset_root: str = str(PROJECT_ROOT / "data" / "red_cube_blue_box")
     dataset_repo_id: str = "local/so101_red_cube_blue_box"
     xml_path: str = str(PROJECT_ROOT / "asset" / "scene_so101_y.xml")
@@ -43,7 +28,7 @@ class DeployConfig:
     place_body_name: str = "body_obj_bin"
     task: str = "Pick up the red cube and place it in the blue box."
     hz: int = 20
-    seed: int = 0
+    seed: int = 42
     device: str = "auto"
     image_size: int = 256
     spawn_x_min: float = 0.21
@@ -55,9 +40,10 @@ class DeployConfig:
     spawn_min_dist: float = 0.04
     spawn_xy_margin: float = 0.0
     spawn_fallback_min_dist: float = 0.1
-    num_trials: int = 20
+    camera_profile: str = 'front_wrist'
+    num_trials: int = 100
     trial_timeout_s: float = 60.0
-    timeout_clock: str = "wall"
+    timeout_clock: str = "sim"
     rollout_jsonl: str | None = None
     eval_split: str = "id"
 
@@ -89,7 +75,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--checkpoint",
         default=merged_defaults["checkpoint"],
-        help="Path to ACT checkpoint directory (created by ACTPolicy.save_pretrained).",
+        help="Path to the LeRobot pretrained_model directory.",
     )
     p.add_argument(
         "--dataset-root",
@@ -117,11 +103,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--spawn-min-dist", type=float, default=merged_defaults["spawn_min_dist"])
     p.add_argument("--spawn-xy-margin", type=float, default=merged_defaults["spawn_xy_margin"])
     p.add_argument("--spawn-fallback-min-dist", type=float, default=merged_defaults["spawn_fallback_min_dist"])
+    p.add_argument("--camera-profile", choices=("legacy_top_side", "front_wrist"), default=merged_defaults["camera_profile"])
     p.add_argument(
         "--num-trials",
         type=int,
         default=merged_defaults["num_trials"],
-        help="Number of evaluation trials to run (0 = run indefinitely).",
+        help="Number of scored evaluation trials (positive integer).",
     )
     p.add_argument(
         "--trial-timeout-s",
@@ -138,251 +125,35 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--timeout-clock", choices=["wall", "sim"], default=merged_defaults["timeout_clock"])
     p.add_argument("--rollout-jsonl", default=merged_defaults["rollout_jsonl"], help="新建逐Episode JSONL；拒绝覆盖已有文件")
     p.add_argument("--eval-split", default=merged_defaults["eval_split"])
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--processors", choices=("saved", "dataset"), default="saved")
     args = p.parse_args()
-    if args.hz <= 0 or args.num_trials < 0 or not np.isfinite(args.trial_timeout_s) or args.trial_timeout_s <= 0:
-        p.error("hz/timeout必须为正，num-trials必须非负")
+    if args.hz <= 0 or args.num_trials <= 0 or not math.isfinite(args.trial_timeout_s) or args.trial_timeout_s <= 0:
+        p.error("hz/timeout必须为正，num-trials必须为正")
     return args
 
 
-def resolve_device(device_flag: str) -> torch.device:
-    if device_flag == "cpu":
-        return torch.device("cpu")
-    if device_flag == "cuda":
-        if not torch.cuda.is_available():
-            raise RuntimeError("指定了 --device cuda，但当前环境没有可用的 CUDA GPU")
-        return torch.device("cuda")
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-
-def main() -> None:
+def main():
     args = parse_args()
-    device = resolve_device(args.device)
-
-    checkpoint_path = Path(args.checkpoint).expanduser()
-    if not checkpoint_path.is_absolute():
-        checkpoint_path = (PROJECT_ROOT / checkpoint_path).resolve()
-
-    deploy_meta_path = checkpoint_path / "deploy_metadata.json"
-    dataset_stats = None
-    features_raw = None
-    if deploy_meta_path.exists():
-        deploy_meta = json.loads(deploy_meta_path.read_text(encoding="utf-8"))
-        dataset_stats = deploy_meta.get("stats")
-        features_raw = deploy_meta.get("features")
-        if deploy_meta.get("dataset_repo_id"):
-            args.dataset_repo_id = deploy_meta["dataset_repo_id"]
-
-    if dataset_stats is None or features_raw is None:
-        dataset_root = Path(args.dataset_root).expanduser()
-        if not dataset_root.is_absolute():
-            dataset_root = (PROJECT_ROOT / dataset_root).resolve()
-
-        # 首选本地数据集元数据（避免任何 HF 查找）。
-        # 此存储库的`data/demo_data_*`目录包含：
-        # meta/info.json（包括`features`）
-        # meta/stats.json（包括标准化统计数据）
-        info_path = dataset_root / "meta" / "info.json"
-        stats_path = dataset_root / "meta" / "stats.json"
-        if info_path.exists() and stats_path.exists():
-            deploy_info = json.loads(info_path.read_text(encoding="utf-8"))
-            features_raw = deploy_info.get("features")
-            raw_stats = json.loads(stats_path.read_text(encoding="utf-8"))
-
-            # LeRobot 的 Normalize 期望每个功能的统计数据，其中`mean/std/min/max`
-            # are `np.ndarray` (or `torch.Tensor`), not Python lists.
-            dataset_stats = {}
-            for feature_name, feature_stats in raw_stats.items():
-                dataset_stats[feature_name] = {}
-                for stat_name, stat_value in feature_stats.items():
-                    if isinstance(stat_value, list):
-                        dataset_stats[feature_name][stat_name] = np.asarray(stat_value, dtype=np.float32)
-                    else:
-                        dataset_stats[feature_name][stat_name] = stat_value
-        else:
-            # Download only the dataset metadata pieces we need for ACT deployment.
-            # 一些 LeRobot 数据集存储库（包括您的 HF 数据集）包括：
-            #   meta/info.json, meta/stats.json
-            # 但不一定是`LeRobotDatasetMetadata`的遗留文件
-            # 尝试阅读（例如`meta/tasks.jsonl`）。
-            token = os.environ.get("HF_TOKEN") or os.environ.get("HF_API_TOKEN")
-            info_fpath = hf_hub_download(
-                repo_id=args.dataset_repo_id,
-                filename="meta/info.json",
-                repo_type="dataset",
-                token=token,
-            )
-            stats_fpath = hf_hub_download(
-                repo_id=args.dataset_repo_id,
-                filename="meta/stats.json",
-                repo_type="dataset",
-                token=token,
-            )
-
-            deploy_info = json.loads(Path(info_fpath).read_text(encoding="utf-8"))
-            features_raw = deploy_info.get("features")
-            raw_stats = json.loads(Path(stats_fpath).read_text(encoding="utf-8"))
-
-            dataset_stats = {}
-            for feature_name, feature_stats in raw_stats.items():
-                dataset_stats[feature_name] = {}
-                for stat_name, stat_value in feature_stats.items():
-                    if isinstance(stat_value, list):
-                        dataset_stats[feature_name][stat_name] = np.asarray(stat_value, dtype=np.float32)
-                    else:
-                        dataset_stats[feature_name][stat_name] = stat_value
-
-    # 从检查点的config.json重建 ACTConfig ，但仅通过
-    # ACTConfig 相关字段。这可以避免模式不匹配，其中
-    # 检查点配置包含额外的 Hugging Face 字段（例如 repo_id）。
-    ckpt_cfg_path = checkpoint_path / "config.json"
-    if not ckpt_cfg_path.exists():
-        raise FileNotFoundError(f"Checkpoint config not found: {ckpt_cfg_path}")
-
-    ckpt_cfg = json.loads(ckpt_cfg_path.read_text(encoding="utf-8"))
-
-    input_features = {
-        name: PolicyFeature(
-            type=FeatureType[feat_cfg["type"]],
-            shape=tuple(feat_cfg["shape"]),
-        )
-        for name, feat_cfg in ckpt_cfg["input_features"].items()
+    flags = {
+        "policy": "act", "checkpoint": args.checkpoint, "dataset-root": args.dataset_root,
+        "xml-path": args.xml_path, "pick-body-name": args.pick_body_name,
+        "place-body-name": args.place_body_name, "task": args.task, "hz": args.hz,
+        "seed": args.seed, "device": args.device, "num-trials": args.num_trials,
+        "timeout-s": args.trial_timeout_s, "timeout-clock": args.timeout_clock,
+        "split": args.eval_split, "camera-profile": args.camera_profile,
+        "processors": args.processors, "action-semantics": ACTION_SEMANTICS,
     }
-    output_features = {
-        name: PolicyFeature(
-            type=FeatureType[feat_cfg["type"]],
-            shape=tuple(feat_cfg["shape"]),
-        )
-        for name, feat_cfg in ckpt_cfg["output_features"].items()
-    }
-
-    normalization_mapping = {
-        feat_type: NormalizationMode[mode]
-        for feat_type, mode in ckpt_cfg.get("normalization_mapping", {}).items()
-    }
-
-    cfg = ACTConfig(
-        n_obs_steps=int(ckpt_cfg.get("n_obs_steps", 1)),
-        input_features=input_features,
-        output_features=output_features,
-        chunk_size=int(ckpt_cfg["chunk_size"]),
-        n_action_steps=int(ckpt_cfg["n_action_steps"]),
-        temporal_ensemble_coeff=ckpt_cfg.get("temporal_ensemble_coeff", None),
-        normalization_mapping=normalization_mapping,
-        vision_backbone=ckpt_cfg.get("vision_backbone", "resnet18"),
-        pretrained_backbone_weights=ckpt_cfg.get("pretrained_backbone_weights", None),
-        replace_final_stride_with_dilation=bool(ckpt_cfg.get("replace_final_stride_with_dilation", False)),
-        pre_norm=bool(ckpt_cfg.get("pre_norm", False)),
-        dim_model=int(ckpt_cfg.get("dim_model", 512)),
-        n_heads=int(ckpt_cfg.get("n_heads", 8)),
-        dim_feedforward=int(ckpt_cfg.get("dim_feedforward", 3200)),
-        feedforward_activation=ckpt_cfg.get("feedforward_activation", "relu"),
-        n_encoder_layers=int(ckpt_cfg.get("n_encoder_layers", 4)),
-        n_decoder_layers=int(ckpt_cfg.get("n_decoder_layers", 1)),
-        use_vae=bool(ckpt_cfg.get("use_vae", True)),
-        latent_dim=int(ckpt_cfg.get("latent_dim", 32)),
-        n_vae_encoder_layers=int(ckpt_cfg.get("n_vae_encoder_layers", 4)),
-        dropout=float(ckpt_cfg.get("dropout", 0.1)),
-        kl_weight=float(ckpt_cfg.get("kl_weight", 10.0)),
-        optimizer_lr=float(ckpt_cfg.get("optimizer_lr", 1e-05)),
-        optimizer_weight_decay=float(ckpt_cfg.get("optimizer_weight_decay", 0.0001)),
-        optimizer_lr_backbone=float(ckpt_cfg.get("optimizer_lr_backbone", 1e-05)),
-        # 使用运行时设备选择覆盖检查点设备。
-        device=str(device),
-        use_amp=bool(ckpt_cfg.get("use_amp", False)),
-    )
-
-    policy = ACTPolicy.from_pretrained(str(checkpoint_path), config=cfg, dataset_stats=dataset_stats)
-    policy.to(device)
-    policy.eval()
-
-    xml_path = Path(args.xml_path).expanduser()
-    if not xml_path.is_absolute():
-        xml_path = PROJECT_ROOT / xml_path
-    env = SimpleEnv(
-        str(xml_path.resolve()),
-        action_type="joint_angle",
-        pick_body_name=args.pick_body_name,
-        place_body_name=args.place_body_name,
-        spawn_x_range=(args.spawn_x_min, args.spawn_x_max),
-        spawn_y_range=(args.spawn_y_min, args.spawn_y_max),
-        spawn_z_range=(args.spawn_z_min, args.spawn_z_max),
-        spawn_min_dist=args.spawn_min_dist,
-        spawn_xy_margin=args.spawn_xy_margin,
-        spawn_fallback_min_dist=args.spawn_fallback_min_dist,
-    )
-
-    img_transform = torchvision.transforms.ToTensor()
-
-    import time
-
-    def select_action(step):
-        state = env.get_ee_pose()
-        image, wrist_image = env.grab_image()
-        image_t = img_transform(Image.fromarray(image).resize((args.image_size, args.image_size))).unsqueeze(0).to(device)
-        wrist_t = img_transform(Image.fromarray(wrist_image).resize((args.image_size, args.image_size))).unsqueeze(0).to(device)
-        batch = {
-            "observation.state": torch.tensor([state], dtype=torch.float32, device=device),
-            "observation.image": image_t,
-            "observation.wrist_image": wrist_t,
-            "task": [args.task],
-            "timestamp": torch.tensor([step / float(args.hz)], dtype=torch.float32, device=device),
-        }
-        if device.type == "cuda":
-            torch.cuda.synchronize(device)
-        started = time.perf_counter()
-        with torch.inference_mode():
-            action = policy.select_action(batch)[0].detach().cpu().numpy()
-        latency_ms = (time.perf_counter() - started) * 1000
-        return np.asarray(action, dtype=np.float32), latency_ms
-
-    recorder = None
-    try:
-        if args.rollout_jsonl:
-            import subprocess
-            try:
-                commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=PROJECT_ROOT, text=True).strip()
-                dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=PROJECT_ROOT, text=True).strip())
-            except (OSError, subprocess.CalledProcessError):
-                commit, dirty = None, None
-            log_path = Path(args.rollout_jsonl).expanduser()
-            if not log_path.is_absolute():
-                log_path = PROJECT_ROOT / log_path
-            import hashlib
-            from importlib.metadata import version, PackageNotFoundError
-            versions = {}
-            for package in ("torch", "lerobot", "mujoco"):
-                try:
-                    versions[package] = version(package)
-                except PackageNotFoundError:
-                    versions[package] = None
-            source_hashes = {
-                relative: hashlib.sha256((PROJECT_ROOT / relative).read_bytes()).hexdigest()
-                for relative in ("scripts/deploy/deploy_act.py", "scripts/eval/act_rollout.py", "mujoco_env/y_env.py")
-            }
-            recorder = JsonlRecorder(log_path, {
-                "split": args.eval_split, "checkpoint": str(checkpoint_path),
-                "task": args.task, "control_hz": args.hz,
-                "git_commit": commit, "working_tree_dirty": dirty,
-                "source_sha256": source_hashes, "versions": versions,
-                "xml_path": str(xml_path.resolve()), "image_size": args.image_size,
-                "chunk_size": cfg.chunk_size, "n_action_steps": cfg.n_action_steps,
-                "spawn_ranges": {"x": [args.spawn_x_min, args.spawn_x_max],
-                                 "y": [args.spawn_y_min, args.spawn_y_max],
-                                 "z": [args.spawn_z_min, args.spawn_z_max]},
-            })
-        result = run_evaluation(
-            env, select_action, policy.reset,
-            num_trials=args.num_trials, hz=args.hz, timeout_s=args.trial_timeout_s,
-            seed=args.seed, timeout_clock=args.timeout_clock, record=recorder,
-        )
-        completed = result["completed"]
-        print(f"[deploy_act] completed={completed}, successes={result['successes']}, timeouts={result['timeouts']}")
-        if completed:
-            print(f"[deploy_act] Success rate: {100 * result['successes'] / completed:.1f}%")
-    finally:
-        if recorder is not None:
-            recorder.close()
-        env.env.close_viewer()
+    for key in ("spawn_x_min", "spawn_x_max", "spawn_y_min", "spawn_y_max",
+                "spawn_z_min", "spawn_z_max", "spawn_min_dist",
+                "spawn_xy_margin", "spawn_fallback_min_dist"):
+        flags[key.replace("_", "-")] = getattr(args, key)
+    if args.rollout_jsonl:
+        flags["output"] = args.rollout_jsonl
+    argv = [part for key, value in flags.items() for part in ("--" + key, str(value))]
+    if args.dry_run:
+        argv.append("--dry-run")
+    evaluate(argv)
 
 
 if __name__ == "__main__":

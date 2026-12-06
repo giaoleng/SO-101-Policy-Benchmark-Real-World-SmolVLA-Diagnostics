@@ -1,5 +1,5 @@
 xml_path: ./asset/scene_so101_y.xml
-checkpoint: ./checkpoints/act_red_cube_blue_box
+checkpoint: ./outputs/train/act/checkpoints/last/pretrained_model
 dataset_root: ./data/red_cube_blue_box
 # Hugging Face repo id for the *dataset* (must be uploaded with `--repo-type dataset`).
 # New task dataset; legacy BrianMIR1/EE5108_batch_sim remains a historical source only.
@@ -8,7 +8,7 @@ pick_body_name: body_obj_block_1
 place_body_name: body_obj_bin
 task: Pick up the red cube and place it in the blue box.
 hz: 20
-seed: 0
+seed: 42
 device: auto
 image_size: 256
 
@@ -24,5 +24,8 @@ spawn_xy_margin: 0.0
 spawn_fallback_min_dist: 0.1
 
 # Evaluation harness
-num_trials: 20
+num_trials: 100
 trial_timeout_s: 60.0
+
+camera_profile: front_wrist
+timeout_clock: sim

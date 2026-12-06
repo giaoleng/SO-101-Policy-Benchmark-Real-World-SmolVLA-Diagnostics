@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.real.deploy_policy import metadata
 from scripts.real.evaluate_policy import read_outcome
-from scripts.real.runtime import RealPolicyRunner, local_path
+from scripts.real.runtime import RealPolicyRunner, local_path, PolicyActionError
 from scripts.real.study_protocol import (
     EVAL_CELLS, MODEL_CONDITIONS, TRAINING_SEEDS, SCORED_EPISODES,
     TOTAL_SCORED_EPISODES, WARMUP_EPISODES, RECOVERY_TESTS_PER_MODEL,
@@ -39,6 +39,7 @@ def build_parser():
     p.add_argument('--checkpoint', type=Path, required=True)
     p.add_argument('--training-manifest', type=Path, required=True, help='Matching study_manifest.json from training run')
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--start-scored-episode', type=int, default=1, help='Resume at an unscored episode in a new JSONL; retain prior logs')
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--execute', dest='execute', action='store_true', help='Run real evaluation (default)')
     mode.add_argument('--dry-run', dest='execute', action='store_false', help='Print evaluation plan only')
@@ -73,6 +74,34 @@ def map_cameras_to_policy_features(cameras, rename):
     return mapped
 
 
+def classify_stopped_trial(*, is_recovery, warmup, exc=None, input_fn=None):
+    """机械臂停止后归因；只计入已确认有效的恢复回合。"""
+    input_fn = input if input_fn is None else input_fn
+    if warmup or isinstance(exc, KeyboardInterrupt):
+        return {'completed': False, 'success': False, 'error_attribution': 'unresolved'}
+    try:
+        if isinstance(exc, PolicyActionError):
+            attribution = 'policy'
+        else:
+            answer = input_fn('安全停止。依据日志确认归因：policy / external / unresolved： ').strip().lower()
+            attribution = answer if answer in ('policy', 'external') else 'unresolved'
+        result = {'completed': attribution == 'policy', 'success': False, 'error_attribution': attribution}
+        if attribution == 'policy' and is_recovery:
+            if input_fn('是否已发生符合协议的有效可控掉落？输入 yes 确认： ').strip().lower() != 'yes':
+                result['completed'] = False
+            else:
+                # 保留真实阶段标注，不因异常默认全部为 false。
+                while True:
+                    outcome = read_outcome(input_fn=input_fn, require_recovery=True)
+                    if not outcome['success']:
+                        result.update(outcome)
+                        break
+                    print('归因于策略的安全停止不能登记为成功；请重新核对标签。')
+        return result
+    except (EOFError, KeyboardInterrupt):
+        return {'completed': False, 'success': False, 'error_attribution': 'unresolved'}
+
+
 def main(argv=None):
     p = build_parser()
     args = p.parse_args(argv)
@@ -81,6 +110,9 @@ def main(argv=None):
     cells = recovery_plan(args.condition) if is_recovery else evaluation_plan(args.cell)
     expected_scored = RECOVERY_TESTS_PER_MODEL if is_recovery else SCORED_EPISODES[args.cell]
     total_scored = RECOVERY_TESTS_PER_MODEL if is_recovery else TOTAL_SCORED_EPISODES
+    if not 1 <= args.start_scored_episode <= expected_scored:
+        p.error('Invalid start-scored-episode')
+    cells = [item for item in cells if item['warmup'] or item['scored_episode'] >= args.start_scored_episode]
     warmup_count = 0 if is_recovery else WARMUP_EPISODES
     summary = {'condition': args.condition, 'eval_cell': args.cell,
                'protocol': 'controlled_drop_recovery' if is_recovery else 'formal_id_ood',
@@ -107,6 +139,10 @@ def main(argv=None):
     except ValueError as exc:
         p.error(str(exc))
     cfg['policy']['dataset_root'] = str(Path(manifest['dataset_root']))
+    model_cfg = json.loads((Path(cfg['policy']['checkpoint']) / 'config.json').read_text(encoding='utf-8'))
+    expected_inference = {'chunk_size': 50, 'n_action_steps': 50, 'num_steps': 10}
+    if any(model_cfg.get(key) != value for key, value in expected_inference.items()):
+        p.error('Checkpoint inference configuration differs from the registered SmolVLA recipe')
     weights = Path(cfg['policy']['checkpoint']) / 'model.safetensors'
     with weights.open('rb') as fh:
         digest = hashlib.file_digest(fh, 'sha256').hexdigest()
@@ -117,7 +153,7 @@ def main(argv=None):
     recorder = JsonlRecorder(local_path(args.output), {
         **metadata(cfg), 'training_manifest': str(local_path(args.training_manifest)),
         'model_condition': args.condition, 'training_seed': args.seed,
-        'checkpoint_sha256': digest,
+        'checkpoint_sha256': digest, **expected_inference,
     })
     try:
         runner = RealPolicyRunner(cfg)
@@ -141,7 +177,8 @@ def main(argv=None):
             try:
                 motion = runner.run_episode('cube')
                 if motion['reason'] == 'stop_file':
-                    recorder({**common, **motion, 'completed': False})
+                    score = classify_stopped_trial(is_recovery=is_recovery, warmup=item['warmup'])
+                    recorder({**common, **motion, **score, 'reason': 'policy_failure' if score['completed'] else 'stop_file'})
                     break
                 if item['warmup']:
                     recorder({**common, **motion, 'completed': False})
@@ -150,7 +187,9 @@ def main(argv=None):
                 outcome = read_outcome(require_recovery=is_recovery)
                 recorder({**common, **motion, **outcome, 'completed': True})
             except BaseException as exc:
-                recorder({**common, 'completed': False, 'reason': 'interrupted' if isinstance(exc, KeyboardInterrupt) else 'error',
+                score = classify_stopped_trial(is_recovery=is_recovery, warmup=item['warmup'], exc=exc)
+                recorder({**common, **score,
+                          'reason': 'policy_failure' if score['completed'] else ('interrupted' if isinstance(exc, KeyboardInterrupt) else 'error'),
                           'error_type': type(exc).__name__})
                 raise
     finally:

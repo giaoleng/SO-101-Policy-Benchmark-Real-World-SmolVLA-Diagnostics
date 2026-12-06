@@ -31,3 +31,6 @@ spawn_z_max: 0.815
 spawn_min_dist: 0.04
 spawn_xy_margin: 0.0
 spawn_fallback_min_dist: 0.1
+
+# 双相机物理视角：固定前视与夹爪附着相机。
+camera_profile: front_wrist

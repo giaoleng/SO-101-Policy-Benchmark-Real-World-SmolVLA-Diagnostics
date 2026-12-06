@@ -16,7 +16,7 @@ ACT、Diffusion Policy 和 SmolVLA 的训练与 MuJoCo 闭环评测均已完成�
 | ID | 0.21–0.27 | 0.04–0.16 | 0.815 | 默认训练分布区域 |
 | OOD | 0.28–0.34 | 0.04–0.16 | 0.815 | X 方向平移 7 cm，与 ID 区域间隔 1 cm |
 
-上述 OOD 坐标为本项目历史实验实际采用的范围，已确认，不是待验证的候选配置。两个区域在 X 方向不重叠。
+两个采样区域在 X 方向相隔 1 cm，互不重叠。
 
 环境重置时，`mujoco_env/y_env.py` 会在配置范围内同时随机采样**全部四个可移动方块**：红色目标方块，以及蓝、绿、黄色干扰方块。采样过程还会应用机械臂近似可达范围、收纳盒排除区和物体间距约束。蓝色收纳盒固定在 (0.25, -0.12, 0.80) m。
 
@@ -26,10 +26,10 @@ ACT、Diffusion Policy 和 SmolVLA 的训练与 MuJoCo 闭环评测均已完成�
 
 | 指标 | ACT | Diffusion Policy | SmolVLA |
 |---|---:|---:|---:|
-| Success Rate | **89%** | 80% | 95% |
-| OOD Success Rate | **72%** | 62% | 83% |
+| ID Success Rate | 89%（89/100） | 80%（80/100） | **95%（95/100）** |
+| OOD Success Rate | 72%（72/100） | 62%（62/100） | **83%（83/100）** |
 
-以上为本项目确认采用的最终仿真实验结果。其他未列出的时间、失败阶段或推理延迟指标不在此处补写推测值。
+
 
 ## 策略与训练方式
 
@@ -42,6 +42,8 @@ ACT、Diffusion Policy 和 SmolVLA 的训练与 MuJoCo 闭环评测均已完成�
 三种策略使用统一的任务定义、数据集与闭环评测环境。SmolVLA 使用预训练权重微调，ACT 和 Diffusion Policy 从头训练；比较结果时应保留这一训练初始化差异，不将性能差异简单归因于网络架构本身。
 
 ## 统一训练入口
+
+复现入口统一为 30,000 steps、batch size 64、学习率 1e-4、训练 seed 42、每次执行 10 步动作。ACT/SmolVLA 预测长度为 10；Diffusion Policy 使用 16 步预测长度以满足 U-Net 约束。历史运行参数以保存的配置和日志为准。仿真默认 Front/Wrist (`--camera-profile front_wrist`)，历史 Top/Side 可显式选择 `legacy_top_side`；训练数据与评测视角一致。默认数据为 `data/red_cube_blue_box`，ACT 默认 Checkpoint 为 `outputs/train/act/checkpoints/last/pretrained_model`。SmolVLA 默认将双相机映射至 `camera1` / `camera2`。
 
 ```bash
 # ACT
