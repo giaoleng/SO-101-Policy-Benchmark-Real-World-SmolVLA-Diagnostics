@@ -30,3 +30,5 @@ spawn_fallback_min_dist: 0.1
 # Mink-based IK / controller config (batch collector)
 ee_site_name: gripperframe
 # arm_joint_names: ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
+# 双相机物理视角：固定前视与夹爪附着相机。
+camera_profile: front_wrist

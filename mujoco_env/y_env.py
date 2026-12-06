@@ -27,7 +27,7 @@ class SimpleEnv:
                 spawn_min_dist=0.2,
                 spawn_xy_margin=0.0,
                 spawn_fallback_min_dist=0.1,
-                 camera_profile='legacy_top_side'):
+                 camera_profile=None):
         """
         args:
             xml_path: str, path to the xml file
@@ -58,6 +58,8 @@ class SimpleEnv:
         self.spawn_fallback_min_dist = spawn_fallback_min_dist
         self.spawn_bin_exclusion_margin = 0.015
         self.robot_profile = robot_profile
+        if camera_profile is None:
+            camera_profile = 'front_wrist' if robot_profile == 'so101' else 'legacy_top_side'
         if camera_profile not in ('legacy_top_side', 'front_wrist'):
             raise ValueError('Unknown camera profile')
         self.camera_profile = camera_profile
@@ -659,8 +661,7 @@ class SimpleEnv:
         '''
         grab images from the environment
         returns:
-            rgb_top:   np.array, rgb image from the topview camera
-            rgb_front: np.array, rgb image from the frontview camera
+            默认返回固定前视 RGB 与夹爪附着 RGB；旧视角模式返回 Top/Side。
         '''
         # 主流：自顶向下视图
         first, second = ('sideview', 'egocentric') if self.camera_profile == 'front_wrist' else ('topview', 'sideview')

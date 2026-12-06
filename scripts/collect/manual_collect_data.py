@@ -61,7 +61,7 @@ class CollectConfig:
     spawn_min_dist: float = 0.2
     spawn_xy_margin: float = 0.0
     spawn_fallback_min_dist: float = 0.1
-    camera_profile: str = 'legacy_top_side'
+    camera_profile: str = 'front_wrist'
 
 
 def parse_args():
@@ -258,7 +258,14 @@ def print_controls(config):
         print("[controls] Cartesian mode: W/S +/-X, A/D +/-Y, R/F +/-Z, Q/E yaw, LEFT/RIGHT roll, UP/DOWN pitch, SPACE gripper, Z reset")
 
 
+def camera_keys(config):
+    if config.camera_profile == 'front_wrist':
+        return 'observation.images.front', 'observation.images.wrist'
+    return 'observation.image', 'observation.wrist_image'
+
+
 def create_or_load_dataset(config):
+    front_key, wrist_key = camera_keys(config)
     action_dim = 7 if config.env_robot_profile == 'omy' else 6
 
     def has_minimal_local_meta(root_path: Path) -> bool:
@@ -296,7 +303,10 @@ def create_or_load_dataset(config):
             elif has_minimal_local_meta(root_path):
                 try:
                     print("Load from previous dataset")
-                    return LeRobotDataset(config.repo_name, root=config.root)
+                    dataset = LeRobotDataset(config.repo_name, root=config.root)
+                    if not {front_key, wrist_key} <= dataset.meta.features.keys():
+                        raise ValueError('Existing dataset camera schema differs from requested profile')
+                    return dataset
                 except Exception as exc:
                     print(f"[collect_data] Failed to load existing dataset locally: {exc}")
                     print("[collect_data] Falling back to creating a fresh local dataset.")
@@ -319,14 +329,14 @@ def create_or_load_dataset(config):
             robot_type=config.robot_type,
             fps=config.fps,
             features={
-                # Observation.image：俯视相机框架
-                # Observation.wrist_image：前视相机帧
-                "observation.image": {
+                # 第一相机：默认固定前视
+                # 第二相机：默认夹爪附着视角
+                front_key: {
                     "dtype": "image",
                     "shape": (config.image_size, config.image_size, 3),
                     "names": ["height", "width", "channels"],
                 },
-                "observation.wrist_image": {
+                wrist_key: {
                     "dtype": "image",
                     "shape": (config.image_size, config.image_size, 3),
                     "names": ["height", "width", "channel"],
@@ -342,7 +352,7 @@ def create_or_load_dataset(config):
                 "observation.state": {
                     "dtype": "float32",
                     "shape": (6,),
-                    "names": ["state"],  # x、y、z、横滚、俯仰、偏航
+                    "names": ["x", "y", "z", "roll", "pitch", "yaw"],  # x、y、z、横滚、俯仰、偏航
                 },
                 "action": {
                     "dtype": "float32",
@@ -423,8 +433,8 @@ def collect_demonstrations(env, dataset, config):
             if record_flag:
                 dataset.add_frame(
                     {
-                        "observation.image": agent_image,
-                        "observation.wrist_image": wrist_image,
+                        camera_keys(config)[0]: agent_image,
+                        camera_keys(config)[1]: wrist_image,
                         "observation.state": ee_pose,
                         "action": joint_q,
                         "obj_init": env.obj_init_pose,

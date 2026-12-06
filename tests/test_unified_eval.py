@@ -132,6 +132,19 @@ class UnifiedEvaluation(unittest.TestCase):
         ])
         self.assertEqual(options.split, "ood")
 
+    def test_smolvla_camera_mapping(self):
+        data = schema()
+        cfg, info = data["config"], data["dataset"]
+        for old, new in (("observation.images.top", "observation.images.camera1"),
+                         ("observation.images.wrist", "observation.images.camera2")):
+            cfg["input_features"][new] = cfg["input_features"].pop(old)
+        source, targets, mapping = runner.camera_mapping(
+            cfg, info, policy_name="smolvla", top_feature="observation.images.front",
+            wrist_feature="observation.images.wrist")
+        self.assertEqual(source, ("observation.images.top", "observation.images.wrist"))
+        self.assertEqual(targets, ("observation.images.camera1", "observation.images.camera2"))
+        self.assertEqual(mapping[source[1]], targets[1])
+
     def test_cannot_mix_camera_features(self):
         with self.assertRaises(SystemExit):
             runner.parse_args(["--policy", "act", "--checkpoint", "/tmp/ckpt",
