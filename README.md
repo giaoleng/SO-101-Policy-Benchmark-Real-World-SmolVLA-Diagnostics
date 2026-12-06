@@ -136,7 +136,7 @@ Recovery Failure 视频显示**掉落后没有完成重新定位和重抓**；�
 
 这种对照让我把改进目标明确为**掉落后能够重新接近、稳定夹起，并继续完成入杯**，而不只是让机械臂偶然出现一次重抓。为此，Recovery 组保留 30 条正常成功示教，并采集 20 条包含主动释放、重新抓取和完整放置的示教。评价时应将 **Re-grasp Success**（重新抓起）与 **Recovery Success**（重新抓起且完成放置）区分开；因此，我将 Recovery 作为独立专项进行验证；Baseline 与 Improved 均已完成 10 次有效可控掉落测试，Improved 的重抓成功率由 20% 提升至 60%，完整恢复成功率由 10% 提升至 50%。
 
-**证据边界：** 上述排查顺序参考 SO-101 / LeRobot 工程实践，属于本项目的诊断方法与阶段性分析；仓库现有 `runtime.py` 自动记录推理耗时、控制步数和限幅步数，但尚未完整保存逐步预测动作、下发动作与关节反馈。因此，实际故障根因仍须由真实日志核验。失败阶段标签、诊断指标和 Recovery 专项的统计口径见[真机失败模式与恢复指标](docs/FAILURE_DIAGNOSTICS.md)。
+**诊断记录：** `runtime.py` 记录逐回合推理耗时、控制步数和限幅步数；逐步预测动作、下发动作和关节反馈不在自动日志范围内。故障根因依据实际诊断记录判断。失败阶段标签、诊断指标和 Recovery 专项的统计口径见[真机失败模式与恢复指标](docs/FAILURE_DIAGNOSTICS.md)。
 
 <a id="demo-data-strategies"></a>
 
@@ -234,7 +234,7 @@ Baseline / Improved SmolVLA Full Fine-Tuning
 比较整体成功率与各类失败表现
 ```
 
-> **实现状态**：仓库提供四种固定策略的采集计划、增强数据集合并、两模型训练、真机评测和离线汇总入口。数据按预先设定的条件由操作者遥操作采集；不增加自动失败触发、在线专家接管或自动数据聚合机制。
+四种固定策略采用人工遥操作采集，经数据集合并、模型训练、真机评测及离线汇总完成对照实验。该流程属于离线示教增强，不采用在线专家接管或自动数据聚合。
 
 ---
 
@@ -301,8 +301,8 @@ python -c "import mujoco, torch, lerobot; print('MuJoCo:', mujoco.__version__, '
 
 - **场景定义**：`asset/scene_so101_y.xml`（包含 SO-101 机械臂、桌面、蓝色收纳盒、红色目标方块、多色干扰方块及双视角 RGB 相机）。
 - **环境封装**：`mujoco_env/y_env.py`（负责 Episode 重置、物体初始位姿随机采样、关节状态读取、相机渲染及动作步进）。
-- **双相机配置**：真机使用 Front Camera / Wrist Camera；仿真提供 `--camera-profile front_wrist`，分别读取固定前视相机 `sideview` 和夹爪上的 `egocentric` 相机。历史仿真接口 `legacy_top_side` 使用 `topview` / `sideview`，保留原始数据与 Checkpoint 的复现兼容性。选择配置时必须与实际训练数据的视角一致，不能仅靠特征名推定相机位置。
-- *(注：仓库同时保留基于 Mink IK + 有限状态机的脚本控制器 `controllers/scripted_fsm_controller.py` 与采集工具 `scripts/collect/`，用于场景调试和后续扩展；三策略对比实验使用统一的数据集与评测流程。)*
+- **双相机配置**：仿真与真机默认均为 Front Camera / Wrist Camera。仿真分别读取固定前视 `sideview` 与夹爪附着 `egocentric`，新采集数据使用 `observation.images.front` / `observation.images.wrist`。历史 Top/Side 数据可显式使用 `--camera-profile legacy_top_side`，评测视角与训练数据保持一致。
+- *(注：仓库同时保留基于 Mink IK + 有限状态机的脚本控制器 `controllers/scripted_fsm_controller.py` 与采集工具 `scripts/collect/`，用于仿真场景调试、专家轨迹生成和数据采集；三策略对比实验使用统一的数据集与评测流程。)*
 
 <a id="sim-dataset"></a>
 
@@ -322,7 +322,7 @@ python scripts/convert_lerobot_dataset_v21_to_v30_local.py \
 
 **2. 数据回放与特征一致性核验**
 
-训练前通过可视化脚本（`python scripts/visualize/visualize_data.py` 或 `notebooks/2.visualize_data.ipynb`）抽检训练轨迹，确保：
+训练前通过可视化脚本（`python scripts/visualize/visualize_data.py`）抽检训练轨迹，确保：
 - 双路相机观测与关节动作严格时间对齐，无丢帧或动作跳变；
 - 关节顺序、弧度单位、夹爪开合范围（`[0, 1]`）及图像特征键名与仿真评测接口完全一致。
 
@@ -360,8 +360,8 @@ Diffusion Policy 的预测长度使用 16 以满足 U-Net 下采样要求，执�
 ```bash
 # ACT 训练
 lerobot-train \
-  --dataset.repo_id=local/so101_sim \
-  --dataset.root=data/so101_sim \
+  --dataset.repo_id=local/so101_red_cube_blue_box \
+  --dataset.root=data/red_cube_blue_box \
   --policy.type=act \
   --policy.chunk_size=10 --policy.n_action_steps=10 --policy.optimizer_lr=1e-4 --policy.optimizer_lr_backbone=1e-4 \
   --steps=3000 --batch_size=64 --seed=42 \
@@ -371,8 +371,8 @@ lerobot-train \
 
 # Diffusion Policy 训练
 lerobot-train \
-  --dataset.repo_id=local/so101_sim \
-  --dataset.root=data/so101_sim \
+  --dataset.repo_id=local/so101_red_cube_blue_box \
+  --dataset.root=data/red_cube_blue_box \
   --policy.type=diffusion \
   --policy.horizon=16 --policy.n_action_steps=10 --policy.n_obs_steps=2 --policy.drop_n_last_frames=5 --policy.optimizer_lr=1e-4 \
   --steps=3000 --batch_size=64 --seed=42 \
@@ -383,10 +383,11 @@ lerobot-train \
 # SmolVLA 微调（固定仿真任务指令）
 lerobot-train \
   --policy.path=lerobot/smolvla_base \
+  --rename_map='{"observation.images.front":"observation.images.camera1","observation.images.wrist":"observation.images.camera2"}' \
   --policy.chunk_size=10 --policy.n_action_steps=10 --policy.optimizer_lr=1e-4 --policy.num_steps=10 \
   --steps=3000 --batch_size=64 --seed=42 \
-  --dataset.repo_id=local/so101_sim \
-  --dataset.root=data/so101_sim \
+  --dataset.repo_id=local/so101_red_cube_blue_box \
+  --dataset.root=data/red_cube_blue_box \
   --policy.device=cuda \
   --policy.push_to_hub=false \
   --output_dir=outputs/train/smolvla
@@ -422,7 +423,7 @@ python scripts/eval/eval_mujoco.py \
   --checkpoint /path/to/act/pretrained_model \
   --dataset-root /path/to/so101_sim \
   --action-semantics joint_radians_gripper_closed_0_1 \
-  --top-feature observation.images.top \
+  --front-feature observation.images.front \
   --wrist-feature observation.images.wrist \
   --processors saved \
   --device cuda \
@@ -438,7 +439,7 @@ python scripts/eval/eval_mujoco.py \
   --checkpoint /path/to/smolvla/pretrained_model \
   --dataset-root /path/to/so101_sim \
   --action-semantics joint_radians_gripper_closed_0_1 \
-  --top-feature observation.images.top \
+  --front-feature observation.images.front \
   --wrist-feature observation.images.wrist \
   --processors saved \
   --device cuda \
@@ -455,7 +456,7 @@ python scripts/eval/summarize_rollouts.py outputs/eval/act_id_seed42.jsonl \
   --csv outputs/eval/act_id_seed42.csv
 ```
 
-> **使用提示**：`--top-feature` 与 `--wrist-feature` 需与训练数据集特征名严格一致（旧版数据集可能使用 `observation.image` 与 `observation.wrist_image`）；若 Checkpoint 目录未保存处理器 JSON，可改用 `--processors dataset` 自动从本地 `meta/stats.json` 构建归一化参数。
+> `--front-feature` 与 `--wrist-feature` 指定训练数据相机键，默认 Front/Wrist；SmolVLA 自动对齐 `camera1` / `camera2`，自定义映射可通过 `--rename-map` 指定。旧 Top/Side 数据需显式选择相应相机配置。无保存处理器时可用 `--processors dataset` 从本地统计量构建处理器。ACT 默认训练输出 `outputs/train/act/checkpoints/last/pretrained_model`，部署兼容入口使用同一统一评测器。
 
 <a id="sim-metrics"></a>
 
@@ -477,7 +478,6 @@ python scripts/eval/summarize_rollouts.py outputs/eval/act_id_seed42.jsonl \
 
 ## 4. SO-101 真机实验：示教数据、训练与评测
 
-> **本节组织顺序**：先展示本项目采集的真机操作视频，再分析失败现象对应的操作阶段，随后介绍四种固定示教策略、SmolVLA 训练设置与统一评测结果。
 
 
 <a id="real-hardware-setup"></a>
@@ -547,7 +547,7 @@ python scripts/real/download_study_datasets.py \
 
 - **真机任务**：SO-101 抓取桌面方块并放入固定杯子；统一指令 <code>Pick up the cube and place it in the cup.</code>。
 - **固定条件**：同一机器人、相机与安装角度、固定复位位姿、杯子位置、训练初始权重、训练步数及评分标准。
-- **双路相机**：前/全局与腕部相机（目标配置 640×480、30 FPS）。必须核对实际设备名称与训练权重的 <code>rename_map</code>，按本机相机索引配置。
+- **双路相机**：Front Camera / Wrist Camera（配置 640×480、30 FPS）。必须核对实际设备名称与训练权重的 <code>rename_map</code>，按本机相机索引配置。
 - **空间设置**：在机械臂安全可达工作区内设置标准位置和多个训练位置，并选取训练数据未覆盖的新位置用于 OOD 评测；实际摆放位置需按本机工作空间确定。
 - **安全**：检查标定、关节限位、停止入口、实体急停、障碍物和夹爪极性；现有 <code>configs/real/so101.yaml</code> 默认 <code>robot.hardware_confirmed: false</code>，不会自动启用真机。
 
@@ -557,7 +557,7 @@ python scripts/real/download_study_datasets.py \
 
 本项目实际采用四种固定示教策略：**Clean、Randomized、Recovery、Color-varied**。四组数据合并为 Improved 的增强训练集，与原始 Baseline 示教数据构成两组对照。
 
-四组策略的具体数据组成及其与失败模式的对应关系已在本节前面的「根据失败模式组织固定策略示教数据」表中汇总。这里保留实际采集计划与运行命令，便于执行时查阅。
+四组策略的具体数据组成及其与失败模式的对应关系已在本节前面的「根据失败模式组织固定策略示教数据」表中汇总。以下为数据采集协议与复现命令。
 
 这四种固定策略就是本项目数据采集阶段采用的方案。视频分析用于明确要观察的问题，固定策略数据用于训练和比较；不额外加入在线触发、专家接管或自动聚合流程，也不声称某一策略必然解决某种失败。No Motion 还需要结合硬件、通信和控制状态排查，不能仅靠增加某一组示教数据就认定能够解决。
 
@@ -609,7 +609,7 @@ python scripts/real/record_study.py \
 | Fine-Tuning | Full Fine-Tuning（不使用 LoRA） |
 | Checkpoint Interval | 2,000 steps |
 
-参考 [PiStar](https://github.com/ybpy/pistar) 的“示教训练 → Rollout → 数据改进 → 再训练”思路。其 [训练配置](https://github.com/ybpy/pistar/blob/main/src/openpi/training/config.py) 中 Toy-33 策略为 8,000 steps / batch 32，RealMan Unlock 策略为 10,000 / 64，LIBERO 策略为 30,000 / 256；README 的 VLM 价值模型示例为 10,000 / 32。[LeRobot SmolVLA 官方微调示例](https://huggingface.co/docs/lerobot/main/smolvla) 为 20,000 / 64。本项目采用较小的固定训练预算以控制两模型对照成本，保留每 2,000 步的 Checkpoint 供验证；不声称该预算最优，也不复现 PiStar 的价值模型、优势标注或在线 DAgger/RL 算法。
+训练采用固定预算控制两模型对照成本，每 2,000 步保存 Checkpoint。数据增强采用离线示教流程，与 [PiStar](https://github.com/ybpy/pistar) 的示教训练、Rollout 与数据改进思路相关，但不采用其价值模型或在线强化学习流程。
 
 将本地或私有存储中的四组数据放入对应目录，再用 LeRobot 0.5.1 的数据集合并工具生成 Improved LeRobotDataset；该步骤会重新整理 Episode 索引、视频和元数据，**不能直接拼接四个文件夹**。各来源需要相同的特征 Schema 和 FPS，绿色 Cube 不属于训练数据。若从私有 Hugging Face Dataset 下载，先登录并显式提供仓库 ID：
 
@@ -660,7 +660,7 @@ Baseline 与 Improved 使用相同的真机环境、相机与复位方式，每�
 | OOD: Unseen Color | 15 | **绿色 Cube**，仅用于 OOD |
 | OOD: Distractors | 15 | 方块置于标准位置，存在干扰物 |
 
-推理通过 `RealPolicyRunner` 调用 `policy.select_action(...)`；当前控制参数来自 `configs/real/so101.yaml`：**30 Hz 控制频率、45 秒单回合上限、最多 1350 步、推理超时 1 秒**。相机采集为 640×480、30 FPS。真机统一复现参数采用 [SmolVLA 官方基础模型配置](https://huggingface.co/lerobot/smolvla_base/blob/main/config.json)：Flow Sampling `num_steps=10`、Action Chunk `chunk_size=50`、`n_action_steps=50`。训练入口显式设置这些值，正式评测入口校验加载的 Checkpoint 配置。历史 Checkpoint 实际值以其配置文件为准。
+推理通过 `RealPolicyRunner` 调用 `policy.select_action(...)`；当前控制参数来自 `configs/real/so101.yaml`：**30 Hz 控制频率、45 秒单回合上限、最多 1350 步、推理超时 1 秒**。相机采集为 640×480、30 FPS。真机默认使用 CUDA GPU 推理。真机统一复现参数采用 [SmolVLA 官方基础模型配置](https://huggingface.co/lerobot/smolvla_base/blob/main/config.json)：Flow Sampling `num_steps=10`、Action Chunk `chunk_size=50`、`n_action_steps=50`。训练入口显式设置这些值，正式评测入口校验加载的 Checkpoint 配置。历史 Checkpoint 实际值以其配置文件为准。
 
 ```bash
 # 先预览 ID 测试计划
@@ -693,7 +693,7 @@ python scripts/real/evaluate_study.py \
 | 外部供电/USB 断连、相机故障、与策略无关的控制程序故障或布场错误 | 经记录和核验后列为无效回合，不纳入有效分母；修复后按原场景补测 |
 | 急停或中断 | 保留原因、原回合编号及已有日志；确认属于外部异常还是策略失败后再决定计分，原因不明时暂不发布该组正式成绩 |
 
-所有原始记录、无效回合和补测原因均保留，不覆盖失败记录。正式报告同时给出尝试次数、有效次数、无效次数及补测次数。两模型采用相同规则。运行器将明确非法的策略动作标记为策略错误；其他异常由操作者根据日志确认归因。正式 ID/OOD 中归因于策略的异常计为有效失败，其余未完成回合排除；安全停止后通过新日志和 `--start-scored-episode` 继续未计分回合。Recovery 专项仍须确认有效掉落及完整标签。仅在有效回合数及编号满足协议后使用 `--strict` 发布结果。
+所有原始记录、无效回合和补测原因均保留，不覆盖失败记录。正式报告同时给出尝试次数、有效次数、无效次数及补测次数。两模型采用相同规则。运行器将明确非法的策略动作标记为策略错误；其他异常由操作者根据日志确认归因。正式 ID/OOD 中归因于策略的异常计为有效失败，其余未完成回合排除；安全停止后通过新日志和 `--start-scored-episode` 继续未计分回合。Recovery 专项中，已确认发生有效可控掉落且归因于策略的异常计为失败，保留实际重抓阶段标签；未发生有效掉落的异常回合不计入该专项分母。仅在有效回合数及编号满足协议后使用 `--strict` 发布结果。
 
 <a id="real-failure-analysis"></a>
 
@@ -771,7 +771,7 @@ python scripts/real/download_study_datasets.py \
 ### 5.2 实验复现与工程规范
 
 1. **环境与随机种子记录**：复现时完整记录操作系统、Python / PyTorch / CUDA / MuJoCo / LeRobot 版本、GPU 型号及评测 `--seed`（默认 `42`）。
-2. **输入输出特征严格对齐**：确保训练与推理阶段使用完全一致的相机特征名（如 `observation.images.top` / `observation.images.wrist`）、图像分辨率、控制频率及归一化统计量（`meta/stats.json`）。
+2. **输入输出特征严格对齐**：确保训练与推理阶段使用完全一致的相机特征名（如 `observation.images.front` / `observation.images.wrist`）、图像分辨率、控制频率及归一化统计量（`meta/stats.json`）。
 3. **Sim-to-Real 边界说明**：本项目仿真任务为「红方块 → 蓝盒子」（使用仿真训练数据集），真机任务为「单方块 → 杯子」（基于自主遥操作采集），两者在视觉成像、接触摩擦、控制延迟及容器几何上均存在差异，评测结果各自独立分析，不直接混同为单一的 Sim-to-Real Gap。
 4. **控制变量原则**：仿真多策略对比固定相同的初始随机状态集合与最大超时步数；真机评测固定相机机位、机械臂复位零点和任务定义，仅改变各评测场景指定的变量。
 

@@ -43,7 +43,7 @@ ACT、Diffusion Policy 和 SmolVLA 的训练与 MuJoCo 闭环评测均已完成�
 
 ## 统一训练入口
 
-复现入口统一为 3,000 steps、batch size 64、学习率 1e-4、训练 seed 42、每次执行 10 步动作。ACT/SmolVLA 预测长度为 10；Diffusion Policy 使用 16 步预测长度以满足 U-Net 约束。历史运行参数以保存的配置和日志为准。仿真支持 Front/Wrist (`--camera-profile front_wrist`) 与历史 Top/Side (`legacy_top_side`)，训练数据与评测视角必须一致。
+复现入口统一为 3,000 steps、batch size 64、学习率 1e-4、训练 seed 42、每次执行 10 步动作。ACT/SmolVLA 预测长度为 10；Diffusion Policy 使用 16 步预测长度以满足 U-Net 约束。历史运行参数以保存的配置和日志为准。仿真默认 Front/Wrist (`--camera-profile front_wrist`)，历史 Top/Side 可显式选择 `legacy_top_side`；训练数据与评测视角一致。默认数据为 `data/red_cube_blue_box`，ACT 默认 Checkpoint 为 `outputs/train/act/checkpoints/last/pretrained_model`。SmolVLA 默认将双相机映射至 `camera1` / `camera2`。
 
 ```bash
 # ACT

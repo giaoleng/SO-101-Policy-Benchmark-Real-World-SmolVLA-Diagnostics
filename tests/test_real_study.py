@@ -187,6 +187,20 @@ class RealStudyProtocol(unittest.TestCase):
             self.assertEqual(summarize(got)[0]['success_rate_pct'], 100.)
 
 
+    def test_policy_failure_after_valid_drop_is_scored(self):
+        from scripts.real.evaluate_study import classify_stopped_trial
+        from scripts.real.runtime import PolicyActionError
+        answers = iter(['yes', '{"dropped":true,"regrasp_attempted":true,"regrasped":false,"placed":false,"success":false}'])
+        row = classify_stopped_trial(is_recovery=True, warmup=False,
+                                     exc=PolicyActionError('invalid action'), input_fn=lambda _: next(answers))
+        self.assertTrue(row['completed'])
+        self.assertFalse(row['success'])
+        self.assertTrue(row['dropped'])
+        self.assertTrue(row['regrasp_attempted'])
+        row = classify_stopped_trial(is_recovery=True, warmup=False,
+                                     exc=PolicyActionError('invalid action'), input_fn=lambda _: 'no')
+        self.assertFalse(row['completed'])
+
     def test_entrypoint_explicit_dry_run_never_starts_external_process(self):
         from scripts.real.record_study import main as record_main
         from scripts.real.train_study import main as train_main

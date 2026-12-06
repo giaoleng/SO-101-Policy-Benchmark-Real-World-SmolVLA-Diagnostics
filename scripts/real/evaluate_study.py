@@ -74,6 +74,34 @@ def map_cameras_to_policy_features(cameras, rename):
     return mapped
 
 
+def classify_stopped_trial(*, is_recovery, warmup, exc=None, input_fn=None):
+    """机械臂停止后归因；只计入已确认有效的恢复回合。"""
+    input_fn = input if input_fn is None else input_fn
+    if warmup or isinstance(exc, KeyboardInterrupt):
+        return {'completed': False, 'success': False, 'error_attribution': 'unresolved'}
+    try:
+        if isinstance(exc, PolicyActionError):
+            attribution = 'policy'
+        else:
+            answer = input_fn('安全停止。依据日志确认归因：policy / external / unresolved： ').strip().lower()
+            attribution = answer if answer in ('policy', 'external') else 'unresolved'
+        result = {'completed': attribution == 'policy', 'success': False, 'error_attribution': attribution}
+        if attribution == 'policy' and is_recovery:
+            if input_fn('是否已发生符合协议的有效可控掉落？输入 yes 确认： ').strip().lower() != 'yes':
+                result['completed'] = False
+            else:
+                # 保留真实阶段标注，不因异常默认全部为 false。
+                while True:
+                    outcome = read_outcome(input_fn=input_fn, require_recovery=True)
+                    if not outcome['success']:
+                        result.update(outcome)
+                        break
+                    print('归因于策略的安全停止不能登记为成功；请重新核对标签。')
+        return result
+    except (EOFError, KeyboardInterrupt):
+        return {'completed': False, 'success': False, 'error_attribution': 'unresolved'}
+
+
 def main(argv=None):
     p = build_parser()
     args = p.parse_args(argv)
@@ -149,7 +177,8 @@ def main(argv=None):
             try:
                 motion = runner.run_episode('cube')
                 if motion['reason'] == 'stop_file':
-                    recorder({**common, **motion, 'completed': False})
+                    score = classify_stopped_trial(is_recovery=is_recovery, warmup=item['warmup'])
+                    recorder({**common, **motion, **score, 'reason': 'policy_failure' if score['completed'] else 'stop_file'})
                     break
                 if item['warmup']:
                     recorder({**common, **motion, 'completed': False})
@@ -158,20 +187,10 @@ def main(argv=None):
                 outcome = read_outcome(require_recovery=is_recovery)
                 recorder({**common, **motion, **outcome, 'completed': True})
             except BaseException as exc:
-                # 只有明确由策略产生的非法动作直接归为策略失败；其他故障必须人工归因。
-                # 安全停止后不继续自动执行。恢复专项还须确认已经发生有效掉落。
-                scored = False
-                attribution = 'unresolved'
-                if not item['warmup'] and not isinstance(exc, KeyboardInterrupt):
-                    if isinstance(exc, PolicyActionError):
-                        attribution = 'policy'
-                    else:
-                        answer = input('安全停止。依据日志确认归因：policy / external / unresolved： ').strip().lower()
-                        attribution = answer if answer in ('policy', 'external') else 'unresolved'
-                    scored = attribution == 'policy' and not is_recovery
-                recorder({**common, 'completed': scored, 'success': False,
-                          'reason': 'policy_failure' if scored else ('interrupted' if isinstance(exc, KeyboardInterrupt) else 'error'),
-                          'error_type': type(exc).__name__, 'error_attribution': attribution})
+                score = classify_stopped_trial(is_recovery=is_recovery, warmup=item['warmup'], exc=exc)
+                recorder({**common, **score,
+                          'reason': 'policy_failure' if score['completed'] else ('interrupted' if isinstance(exc, KeyboardInterrupt) else 'error'),
+                          'error_type': type(exc).__name__})
                 raise
     finally:
         recorder.close()
