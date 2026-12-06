@@ -301,6 +301,7 @@ python -c "import mujoco, torch, lerobot; print('MuJoCo:', mujoco.__version__, '
 
 - **场景定义**：`asset/scene_so101_y.xml`（包含 SO-101 机械臂、桌面、蓝色收纳盒、红色目标方块、多色干扰方块及双视角 RGB 相机）。
 - **环境封装**：`mujoco_env/y_env.py`（负责 Episode 重置、物体初始位姿随机采样、关节状态读取、相机渲染及动作步进）。
+- **双相机配置**：真机使用 Front Camera / Wrist Camera；仿真提供 `--camera-profile front_wrist`，分别读取固定前视相机 `sideview` 和夹爪上的 `egocentric` 相机。历史仿真接口 `legacy_top_side` 使用 `topview` / `sideview`，保留原始数据与 Checkpoint 的复现兼容性。选择配置时必须与实际训练数据的视角一致，不能仅靠特征名推定相机位置。
 - *(注：仓库同时保留基于 Mink IK + 有限状态机的脚本控制器 `controllers/scripted_fsm_controller.py` 与采集工具 `scripts/collect/`，用于场景调试和后续扩展；三策略对比实验使用统一的数据集与评测流程。)*
 
 <a id="sim-dataset"></a>
@@ -465,8 +466,10 @@ python scripts/eval/summarize_rollouts.py outputs/eval/act_id_seed42.jsonl \
 | **Success Rate (ID)** | 训练集分布内位置下的完整入盒成功率 | ↑ |
 | **OOD Success Rate** | 训练集未覆盖位置下的完整入盒成功率 | ↑ |
 | **Completion Time** | 成功 Episode 的平均 MuJoCo 仿真耗时 | ↓ |
-| **Initiation Failure Rate** | 规定启动窗口内未产生有效接近运动的 Episode 比例 | ↓ |
-| **Grasp Failure Rate** | 进入抓取阶段后未能成功夹持并抬起目标的比例（按实际抓取尝试统计） | ↓ |
+| **Initiation Failure Rate** | 前 5 仿真秒内 TCP 未移动至少 1 cm 的回合比例 | ↓ |
+| **Grasp Failure Rate** | 发生抓取尝试的回合中未检测到接触并抬高目标 3.5 cm 的比例（每回合计一次） | ↓ |
+
+抓取尝试定义为夹爪在目标 6 cm 内发生闭合或与目标接触。新增阶段诊断在 `act_rollout.py` 中根据物理观测生成，汇总器按有抓取尝试的回合计算失败率；缺少阶段标签的旧日志不回填这些指标。
 
 ---
 

@@ -25,8 +25,39 @@ class JsonlRecorder:
         self._file.close()
 
 
+class StageTracker:
+    """根据实际 TCP 位移、接近、夹爪接触与抬升判定操作阶段。
+
+    启动窗口 5 仿真秒、TCP 位移 1 cm；抓取尝试为夹爪接近目标
+    6 cm 内且闭合程度增加或已接触目标；抓起需接触并抬高 3.5 cm。
+    """
+    def __init__(self, initial):
+        self.initial = initial
+        self.previous = initial
+        self.started = self.grasp_attempted = self.grasped = False
+
+    def update(self, sample, elapsed):
+        if self.initial is None or sample is None:
+            return
+        if elapsed <= 5.0 and math.dist(sample['tip'], self.initial['tip']) >= 0.01:
+            self.started = True
+        near = math.dist(sample['tip'], sample['cube']) <= 0.06
+        closing = sample['gripper_fraction'] > self.previous['gripper_fraction'] + 1e-4
+        if (near and closing) or sample['gripper_contact']:
+            self.grasp_attempted = True
+        if sample['gripper_contact'] and sample['cube'][2] > self.initial['cube'][2] + 0.035:
+            self.grasp_attempted = self.grasped = True
+        self.previous = sample
+
+    def labels(self, success):
+        if self.initial is None:
+            return {}
+        return {'started': self.started, 'grasp_attempted': self.grasp_attempted,
+                'grasped': self.grasped, 'placed': bool(success)}
+
+
 def run_evaluation(env, select_action, reset_policy, *, num_trials, hz, timeout_s,
-                   seed=0, timeout_clock='wall', record=None, clock=time.monotonic, policy_name='act'):
+                   seed=42, timeout_clock='wall', record=None, clock=time.monotonic, policy_name='act'):
     """select_action返回(action, inference_ms)，不承担模型归一化或动作转换。"""
     if num_trials < 0 or hz <= 0 or not math.isfinite(timeout_s) or timeout_s <= 0:
         raise ValueError('num_trials必须非负，hz和timeout_s必须为正')
@@ -45,6 +76,8 @@ def run_evaluation(env, select_action, reset_policy, *, num_trials, hz, timeout_
         latencies = []
         steps = 0
         wall_elapsed = sim_elapsed = 0.0
+        diagnostic = getattr(env, 'rollout_diagnostic_sample', lambda: None)
+        tracker = StageTracker(diagnostic())
 
         def event(success, reason, done):
             return {
@@ -54,6 +87,7 @@ def run_evaluation(env, select_action, reset_policy, *, num_trials, hz, timeout_
                 'completion_time_s': sim_elapsed if timeout_clock == 'sim' else wall_elapsed,
                 'wall_time_s': wall_elapsed, 'simulation_time_s': sim_elapsed,
                 'timeout_clock': timeout_clock, 'inference_ms': list(latencies),
+                **tracker.labels(success),
             }
 
         while env.env.is_viewer_alive():
@@ -64,6 +98,7 @@ def run_evaluation(env, select_action, reset_policy, *, num_trials, hz, timeout_
             sim_elapsed = env.env.get_sim_time() - start_sim
             elapsed = sim_elapsed if timeout_clock == 'sim' else wall_elapsed
             try:
+                tracker.update(diagnostic(), sim_elapsed)
                 success = bool(env.check_success())
                 if success or elapsed >= timeout_s:
                     record(event(success, 'success' if success else 'timeout', True))

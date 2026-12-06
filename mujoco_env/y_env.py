@@ -26,7 +26,8 @@ class SimpleEnv:
                 spawn_z_range=(0.815, 0.815),
                 spawn_min_dist=0.2,
                 spawn_xy_margin=0.0,
-                spawn_fallback_min_dist=0.1):
+                spawn_fallback_min_dist=0.1,
+                 camera_profile='legacy_top_side'):
         """
         args:
             xml_path: str, path to the xml file
@@ -57,6 +58,9 @@ class SimpleEnv:
         self.spawn_fallback_min_dist = spawn_fallback_min_dist
         self.spawn_bin_exclusion_margin = 0.015
         self.robot_profile = robot_profile
+        if camera_profile not in ('legacy_top_side', 'front_wrist'):
+            raise ValueError('Unknown camera profile')
+        self.camera_profile = camera_profile
         # 取放门控：仅在目标对象完成后才计数成功
         # 显然至少有一次被从桌子上举起来。
         self._target_was_lifted = False
@@ -659,9 +663,9 @@ class SimpleEnv:
             rgb_front: np.array, rgb image from the frontview camera
         '''
         # 主流：自顶向下视图
-        self.rgb_agent = self.env.get_fixed_cam_rgb(cam_name='topview')
-        # 辅助流：前视摄像头（使用 MuJoCo“侧视”手柄）
-        self.rgb_ego = self.env.get_fixed_cam_rgb(cam_name='sideview')
+        first, second = ('sideview', 'egocentric') if self.camera_profile == 'front_wrist' else ('topview', 'sideview')
+        self.rgb_agent = self.env.get_fixed_cam_rgb(cam_name=first)
+        self.rgb_ego = self.env.get_fixed_cam_rgb(cam_name=second)
         # Keep rgb_side in sync with the secondary stream for overlays in teleop.
         self.rgb_side = self.rgb_ego.copy()
         return self.rgb_agent, self.rgb_ego
@@ -680,7 +684,7 @@ class SimpleEnv:
             self._plot_gripper_contact_pads()
 
         # 俯视相机始终显示在右上角。
-        rgb_top_view = add_title_to_img(self.rgb_agent, text='Top View', shape=(640,480))
+        rgb_top_view = add_title_to_img(self.rgb_agent, text='Front View' if self.camera_profile == 'front_wrist' else 'Top View', shape=(640,480))
         self.env.viewer_rgb_overlay(rgb_top_view, loc='top right')
 
         # 前视摄像头：
@@ -688,10 +692,10 @@ class SimpleEnv:
         # - 在数据集回放期间，将其显示在右下角。
         if self.rgb_ego is not None:
             if teleop:
-                rgb_front_view = add_title_to_img(self.rgb_ego, text='Front View', shape=(640,480))
+                rgb_front_view = add_title_to_img(self.rgb_ego, text='Wrist View' if self.camera_profile == 'front_wrist' else 'Side View', shape=(640,480))
                 self.env.viewer_rgb_overlay(rgb_front_view, loc='top left')
             else:
-                rgb_front_view = add_title_to_img(self.rgb_ego, text='Front View', shape=(640,480))
+                rgb_front_view = add_title_to_img(self.rgb_ego, text='Wrist View' if self.camera_profile == 'front_wrist' else 'Side View', shape=(640,480))
                 self.env.viewer_rgb_overlay(rgb_front_view, loc='bottom right')
             self.env.viewer_text_overlay(text1='Key Pressed',text2='%s'%(self.env.get_key_pressed_list(as_text=True)))
             self.env.viewer_text_overlay(text1='Key Repeated',text2='%s'%(self.env.get_key_repeated_list(as_text=True)))
@@ -1039,6 +1043,26 @@ class SimpleEnv:
         Return True when the normalized close fraction is below the open threshold.
         """
         return self._get_gripper_fraction() < threshold
+
+    def rollout_diagnostic_sample(self):
+        """用于回合阶段统计的物理观测；不改变任务成功条件。"""
+        if self.robot_profile not in ('so100', 'so101'):
+            return None
+        site = mujoco.mj_name2id(self.env.model, mujoco.mjtObj.mjOBJ_SITE, 'gripperframe')
+        if site < 0:
+            return None
+        tip = np.asarray(self.env.data.site_xpos[site], dtype=float)
+        cube = np.asarray(self.env.get_p_body(self.pick_body_name), dtype=float)
+        contact = any(
+            self.pick_body_name in (a, b) and
+            (a in ('gripper', 'moving_jaw_so101_v1') or b in ('gripper', 'moving_jaw_so101_v1'))
+            for a, b in self.env.get_contact_body_names()
+        )
+        return {
+            'tip': tip.tolist(), 'cube': cube.tolist(),
+            'gripper_fraction': float(self._get_gripper_fraction()),
+            'gripper_contact': bool(contact),
+        }
 
     def check_success(self):
         '''

@@ -61,6 +61,7 @@ class CollectConfig:
     spawn_min_dist: float = 0.2
     spawn_xy_margin: float = 0.0
     spawn_fallback_min_dist: float = 0.1
+    camera_profile: str = 'legacy_top_side'
 
 
 def parse_args():
@@ -115,6 +116,7 @@ def parse_args():
     parser.add_argument("--spawn-min-dist", type=float, default=merged_defaults["spawn_min_dist"], help="Minimum distance between spawned objects.")
     parser.add_argument("--spawn-xy-margin", type=float, default=merged_defaults["spawn_xy_margin"], help="XY margin inside spawn bounds.")
     parser.add_argument("--spawn-fallback-min-dist", type=float, default=merged_defaults["spawn_fallback_min_dist"], help="Fallback min distance if initial sampling fails.")
+    parser.add_argument("--camera-profile", choices=("legacy_top_side", "front_wrist"), default=merged_defaults["camera_profile"])
 
     args = parser.parse_args()
     config = CollectConfig(
@@ -144,6 +146,7 @@ def parse_args():
         spawn_min_dist=args.spawn_min_dist,
         spawn_xy_margin=args.spawn_xy_margin,
         spawn_fallback_min_dist=args.spawn_fallback_min_dist,
+        camera_profile=args.camera_profile,
     )
 
     if not os.path.isabs(config.xml_path):
@@ -244,6 +247,7 @@ def build_env(config):
         spawn_min_dist=config.spawn_min_dist,
         spawn_xy_margin=config.spawn_xy_margin,
         spawn_fallback_min_dist=config.spawn_fallback_min_dist,
+        camera_profile=config.camera_profile,
     )
 
 

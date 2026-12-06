@@ -56,6 +56,7 @@ class CollectConfig:
     spawn_min_dist: float = 0.04
     spawn_xy_margin: float = 0.0
     spawn_fallback_min_dist: float = 0.1
+    camera_profile: str = 'legacy_top_side'
     headless: bool = False
     ee_site_name: str = 'gripperframe'  # XML 格式的末端执行器站点名称
     arm_joint_names: list = None  # 将根据机器人配置文件进行设置
@@ -114,6 +115,7 @@ def parse_args():
     parser.add_argument("--spawn-min-dist", type=float, default=merged_defaults["spawn_min_dist"])
     parser.add_argument("--spawn-xy-margin", type=float, default=merged_defaults["spawn_xy_margin"])
     parser.add_argument("--spawn-fallback-min-dist", type=float, default=merged_defaults["spawn_fallback_min_dist"])
+    parser.add_argument("--camera-profile", choices=("legacy_top_side", "front_wrist"), default=merged_defaults["camera_profile"])
     parser.add_argument("--ee-site-name", default=merged_defaults["ee_site_name"])
     parser.add_argument("--arm-joint-names", nargs='+', default=None)
     parser.add_argument(
@@ -152,6 +154,7 @@ def parse_args():
         spawn_min_dist=args.spawn_min_dist,
         spawn_xy_margin=args.spawn_xy_margin,
         spawn_fallback_min_dist=args.spawn_fallback_min_dist,
+        camera_profile=args.camera_profile,
         headless=args.headless,
         ee_site_name=args.ee_site_name,
         arm_joint_names=args.arm_joint_names,
@@ -301,6 +304,7 @@ def build_env(config):
         spawn_min_dist=config.spawn_min_dist,
         spawn_xy_margin=config.spawn_xy_margin,
         spawn_fallback_min_dist=config.spawn_fallback_min_dist,
+        camera_profile=config.camera_profile,
     )
 
 

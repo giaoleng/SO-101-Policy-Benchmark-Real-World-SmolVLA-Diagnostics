@@ -55,6 +55,7 @@ class DeployConfig:
     spawn_min_dist: float = 0.04
     spawn_xy_margin: float = 0.0
     spawn_fallback_min_dist: float = 0.1
+    camera_profile: str = 'legacy_top_side'
     num_trials: int = 100
     trial_timeout_s: float = 60.0
     timeout_clock: str = "wall"
@@ -117,6 +118,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--spawn-min-dist", type=float, default=merged_defaults["spawn_min_dist"])
     p.add_argument("--spawn-xy-margin", type=float, default=merged_defaults["spawn_xy_margin"])
     p.add_argument("--spawn-fallback-min-dist", type=float, default=merged_defaults["spawn_fallback_min_dist"])
+    p.add_argument("--camera-profile", choices=("legacy_top_side", "front_wrist"), default=merged_defaults["camera_profile"])
     p.add_argument(
         "--num-trials",
         type=int,
@@ -309,6 +311,7 @@ def main() -> None:
         spawn_min_dist=args.spawn_min_dist,
         spawn_xy_margin=args.spawn_xy_margin,
         spawn_fallback_min_dist=args.spawn_fallback_min_dist,
+        camera_profile=args.camera_profile,
     )
 
     img_transform = torchvision.transforms.ToTensor()

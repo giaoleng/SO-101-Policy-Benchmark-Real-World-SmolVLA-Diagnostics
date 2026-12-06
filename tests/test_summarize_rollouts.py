@@ -24,6 +24,17 @@ class TestSummary(unittest.TestCase):
         self.assertEqual(rows[0]['avg_success_time_s'], 10)
         self.assertEqual(rows[1]['startup_fail_pct'], None)
 
+    def test_grasp_failure_denominator(self):
+        cases = [
+            dict(policy='act', success=False, grasp_attempted=False, grasped=False),
+            dict(policy='act', success=False, grasp_attempted=True, grasped=False),
+            dict(policy='act', success=True, grasp_attempted=True, grasped=True),
+        ]
+        row = mod.summarize(cases)[0]
+        self.assertEqual(row['grasp_attempts'], 2)
+        self.assertEqual(row['grasp_fail_pct_per_attempt'], 50.)
+        self.assertEqual(row['grasp_fail_pct_all'], 66.67)
+
     def test_reject_invalid_records(self):
         for event in [[], {'policy': [], 'success': True},
                       {'policy': '', 'success': True},

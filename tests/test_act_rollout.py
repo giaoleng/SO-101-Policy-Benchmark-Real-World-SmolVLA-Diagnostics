@@ -39,6 +39,15 @@ class RolloutTests(unittest.TestCase):
                                       num_trials=kw.get('num_trials', 1), hz=20, timeout_s=.5,
                                       seed=42, timeout_clock='sim', record=record, clock=lambda: 100.)
 
+    def test_physical_stage_tracker(self):
+        sample = dict(tip=[0., 0., 0.], cube=[0.05, 0., 0.], gripper_fraction=0., gripper_contact=False)
+        tracker = rollout.StageTracker(sample)
+        tracker.update(dict(sample, tip=[0.02, 0., 0.], gripper_fraction=0.5), 1.)
+        self.assertEqual(tracker.labels(False), dict(started=True, grasp_attempted=True, grasped=False, placed=False))
+        tracker.update(dict(sample, tip=[0.05, 0., 0.04], cube=[0.05, 0., 0.04], gripper_fraction=0.9, gripper_contact=True), 2.)
+        self.assertTrue(tracker.labels(True)['grasped'])
+        self.assertTrue(tracker.labels(True)['placed'])
+
     def test_two_successes_change_seed_and_reset_episode(self):
         rows = []; env = FakeEnv()
         result = self.run_env(env, rows.append, num_trials=2)

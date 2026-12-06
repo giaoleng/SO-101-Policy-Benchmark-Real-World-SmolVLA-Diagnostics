@@ -45,7 +45,7 @@ def summarize(events: list[dict]) -> list[dict]:
             raise ValueError(f"line {idx}: policy (string) and success (boolean) are required")
         if "split" in event and not isinstance(event["split"], str):
             raise ValueError(f"line {idx}: split must be a string")
-        for key in ("started", "grasped", "placed"):
+        for key in ("started", "grasp_attempted", "grasped", "placed"):
             if key in event and not isinstance(event[key], bool):
                 raise ValueError(f"line {idx}: {key} must be a boolean")
         numbers = []
@@ -72,6 +72,10 @@ def summarize(events: list[dict]) -> list[dict]:
         started = [e["started"] for e in items if isinstance(e.get("started"), bool)]
         grasped = [e["grasped"] for e in items if isinstance(e.get("grasped"), bool)]
         placed = [e["placed"] for e in items if isinstance(e.get("placed"), bool)]
+        attempted = [e for e in items if e.get("grasp_attempted") is True]
+        attempts_known = all(isinstance(e.get("grasp_attempted"), bool) for e in items)
+        grasp_attempt_fail = (round(100 * sum(not e["grasped"] for e in attempted) / len(attempted), 2)
+                              if attempts_known and attempted and all(isinstance(e.get("grasped"), bool) for e in attempted) else None)
         output.append({
             "policy": policy,
             "split": split,
@@ -84,6 +88,8 @@ def summarize(events: list[dict]) -> list[dict]:
             "p50_inference_ms": round(percentile(latencies, 50), 3) if latencies else None,
             "p95_inference_ms": round(percentile(latencies, 95), 3) if latencies else None,
             "startup_fail_pct": round(100 * (len(started) - sum(started)) / len(started), 2) if len(started) == n else None,
+            "grasp_attempts": len(attempted) if attempts_known else None,
+            "grasp_fail_pct_per_attempt": grasp_attempt_fail,
             "grasp_fail_pct_all": round(100 * (len(grasped) - sum(grasped)) / len(grasped), 2) if len(grasped) == n else None,
             "place_fail_pct_all": round(100 * (len(placed) - sum(placed)) / len(placed), 2) if len(placed) == n else None,
         })

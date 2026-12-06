@@ -53,6 +53,7 @@ def parse_args(argv=None):
     p.add_argument("--spawn-z-max", type=float, default=0.815)
     p.add_argument("--spawn-min-dist", type=float, default=0.04)
     p.add_argument("--spawn-fallback-min-dist", type=float, default=0.1)
+    p.add_argument("--camera-profile", choices=("legacy_top_side", "front_wrist"), default="legacy_top_side")
     p.add_argument("--spawn-xy-margin", type=float, default=0.0)
     p.add_argument("--num-trials", type=int, default=100)
     p.add_argument("--seed", type=int, default=42)
@@ -259,6 +260,7 @@ def main(argv=None):
         spawn_min_dist=args.spawn_min_dist,
         spawn_xy_margin=args.spawn_xy_margin,
         spawn_fallback_min_dist=args.spawn_fallback_min_dist,
+        camera_profile=args.camera_profile,
     )
     recorder = None
     try:
@@ -275,6 +277,7 @@ def main(argv=None):
             "task": args.task, "control_hz": args.hz, "timeout_s": args.timeout_s,
             "action_semantics": args.action_semantics, "processors": args.processors,
             "top_feature": args.top_feature, "wrist_feature": args.wrist_feature,
+            "camera_profile": args.camera_profile,
             "git_commit": commit, "working_tree_dirty": dirty, "source_sha256": checksums,
             "model_type": args.policy, "device": str(adapter.device),
             "spawn_ranges": {"x": [args.spawn_x_min, args.spawn_x_max],
