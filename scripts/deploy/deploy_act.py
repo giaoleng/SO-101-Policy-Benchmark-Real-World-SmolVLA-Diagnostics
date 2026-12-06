@@ -43,7 +43,7 @@ class DeployConfig:
     place_body_name: str = "body_obj_bin"
     task: str = "Pick up the red cube and place it in the blue box."
     hz: int = 20
-    seed: int = 0
+    seed: int = 42
     device: str = "auto"
     image_size: int = 256
     spawn_x_min: float = 0.21
@@ -55,7 +55,7 @@ class DeployConfig:
     spawn_min_dist: float = 0.04
     spawn_xy_margin: float = 0.0
     spawn_fallback_min_dist: float = 0.1
-    num_trials: int = 20
+    num_trials: int = 100
     trial_timeout_s: float = 60.0
     timeout_clock: str = "wall"
     rollout_jsonl: str | None = None

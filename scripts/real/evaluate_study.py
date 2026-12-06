@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.real.deploy_policy import metadata
 from scripts.real.evaluate_policy import read_outcome
-from scripts.real.runtime import RealPolicyRunner, local_path
+from scripts.real.runtime import RealPolicyRunner, local_path, PolicyActionError
 from scripts.real.study_protocol import (
     EVAL_CELLS, MODEL_CONDITIONS, TRAINING_SEEDS, SCORED_EPISODES,
     TOTAL_SCORED_EPISODES, WARMUP_EPISODES, RECOVERY_TESTS_PER_MODEL,
@@ -39,6 +39,7 @@ def build_parser():
     p.add_argument('--checkpoint', type=Path, required=True)
     p.add_argument('--training-manifest', type=Path, required=True, help='Matching study_manifest.json from training run')
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--start-scored-episode', type=int, default=1, help='Resume at an unscored episode in a new JSONL; retain prior logs')
     mode = p.add_mutually_exclusive_group()
     mode.add_argument('--execute', dest='execute', action='store_true', help='Run real evaluation (default)')
     mode.add_argument('--dry-run', dest='execute', action='store_false', help='Print evaluation plan only')
@@ -81,6 +82,9 @@ def main(argv=None):
     cells = recovery_plan(args.condition) if is_recovery else evaluation_plan(args.cell)
     expected_scored = RECOVERY_TESTS_PER_MODEL if is_recovery else SCORED_EPISODES[args.cell]
     total_scored = RECOVERY_TESTS_PER_MODEL if is_recovery else TOTAL_SCORED_EPISODES
+    if not 1 <= args.start_scored_episode <= expected_scored:
+        p.error('Invalid start-scored-episode')
+    cells = [item for item in cells if item['warmup'] or item['scored_episode'] >= args.start_scored_episode]
     warmup_count = 0 if is_recovery else WARMUP_EPISODES
     summary = {'condition': args.condition, 'eval_cell': args.cell,
                'protocol': 'controlled_drop_recovery' if is_recovery else 'formal_id_ood',
@@ -107,6 +111,10 @@ def main(argv=None):
     except ValueError as exc:
         p.error(str(exc))
     cfg['policy']['dataset_root'] = str(Path(manifest['dataset_root']))
+    model_cfg = json.loads((Path(cfg['policy']['checkpoint']) / 'config.json').read_text(encoding='utf-8'))
+    expected_inference = {'chunk_size': 50, 'n_action_steps': 50, 'num_steps': 10}
+    if any(model_cfg.get(key) != value for key, value in expected_inference.items()):
+        p.error('Checkpoint inference configuration differs from the registered SmolVLA recipe')
     weights = Path(cfg['policy']['checkpoint']) / 'model.safetensors'
     with weights.open('rb') as fh:
         digest = hashlib.file_digest(fh, 'sha256').hexdigest()
@@ -117,7 +125,7 @@ def main(argv=None):
     recorder = JsonlRecorder(local_path(args.output), {
         **metadata(cfg), 'training_manifest': str(local_path(args.training_manifest)),
         'model_condition': args.condition, 'training_seed': args.seed,
-        'checkpoint_sha256': digest,
+        'checkpoint_sha256': digest, **expected_inference,
     })
     try:
         runner = RealPolicyRunner(cfg)
@@ -150,8 +158,20 @@ def main(argv=None):
                 outcome = read_outcome(require_recovery=is_recovery)
                 recorder({**common, **motion, **outcome, 'completed': True})
             except BaseException as exc:
-                recorder({**common, 'completed': False, 'reason': 'interrupted' if isinstance(exc, KeyboardInterrupt) else 'error',
-                          'error_type': type(exc).__name__})
+                # 只有明确由策略产生的非法动作直接归为策略失败；其他故障必须人工归因。
+                # 安全停止后不继续自动执行。恢复专项还须确认已经发生有效掉落。
+                scored = False
+                attribution = 'unresolved'
+                if not item['warmup'] and not isinstance(exc, KeyboardInterrupt):
+                    if isinstance(exc, PolicyActionError):
+                        attribution = 'policy'
+                    else:
+                        answer = input('安全停止。依据日志确认归因：policy / external / unresolved： ').strip().lower()
+                        attribution = answer if answer in ('policy', 'external') else 'unresolved'
+                    scored = attribution == 'policy' and not is_recovery
+                recorder({**common, 'completed': scored, 'success': False,
+                          'reason': 'policy_failure' if scored else ('interrupted' if isinstance(exc, KeyboardInterrupt) else 'error'),
+                          'error_type': type(exc).__name__, 'error_attribution': attribution})
                 raise
     finally:
         recorder.close()

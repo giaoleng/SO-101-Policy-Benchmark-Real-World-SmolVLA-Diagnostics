@@ -34,6 +34,8 @@ python scripts/real/download_study_datasets.py --repo-id YOUR_PRIVATE_DATASET_RE
 
 统一训练入口为 `scripts/real/train_study.py`。脚本会校验 Baseline 必须为 50 条、Improved 必须为 200 条，并在训练后保存 `study_manifest.json`，记录训练配置、数据来源、Checkpoint SHA-256 和相机特征映射。
 
+真机统一复现参数：`chunk_size=50`、`n_action_steps=50`、`num_steps=10`，来自 [SmolVLA 官方基础模型配置](https://huggingface.co/lerobot/smolvla_base/blob/main/config.json)。评测时核对实际 Checkpoint；历史配置以保存的 Checkpoint 为准。
+
 ## 正式 ID/OOD 评测
 
 两组模型均已完成以下正式评测。每个模型 40 次 ID、四类 OOD 各 15 次，共 100 次有效计分回合；每个正式场景另有一次不计分预热。
@@ -43,7 +45,7 @@ python scripts/real/download_study_datasets.py --repo-id YOUR_PRIVATE_DATASET_RE
 | ID | 40 | 红色 Cube 标准位置、标准光照 |
 | OOD: New Positions | 15 | 训练位置之外的新位置 |
 | OOD: Reduced Lighting | 15 | 标准位置、低光照 |
-| OOD: Different Object | 15 | 绿色 Cube，仅用于评测 |
+| OOD: Unseen Color | 15 | 绿色 Cube，仅用于评测 |
 | OOD: Distractors | 15 | 标准位置，增加干扰物 |
 
 评测入口为 `scripts/real/evaluate_study.py`，正式汇总入口为 `scripts/real/summarize_study.py`。正式评测原始 JSONL 和 CSV 保存在本地，不提交到公共仓库。
@@ -55,7 +57,7 @@ python scripts/real/download_study_datasets.py --repo-id YOUR_PRIVATE_DATASET_RE
 | ID | 40 | 75.00%（30/40） | 87.50%（35/40） |
 | OOD: New Positions | 15 | 33.33%（5/15） | 80.00%（12/15） |
 | OOD: Reduced Lighting | 15 | 40.00%（6/15） | 66.67%（10/15） |
-| OOD: Different Object（未见绿色 Cube） | 15 | 46.67%（7/15） | 73.33%（11/15） |
+| OOD: Unseen Color（未见绿色 Cube） | 15 | 46.67%（7/15） | 73.33%（11/15） |
 | OOD: Distractors | 15 | 46.67%（7/15） | 73.33%（11/15） |
 | **OOD 合计** | **60** | **41.67%（25/60）** | **73.33%（44/60）** |
 | **全部场景** | **100** | **55%（55/100）** | **79%（79/100）** |
@@ -111,4 +113,4 @@ Recovery 专项统计与正式 ID/OOD 统计分开保存，不混入每模型 10
 
 ## 控制与安全
 
-模型推理由 `RealPolicyRunner` 加载对应 Checkpoint 并调用 `policy.select_action(...)`。当前配置为 20 Hz 控制频率、45 秒单回合上限、最多 900 个控制步、推理超时 1 秒。正式部署前仍须在本机完成机械臂标定、关节限位、相机、停止入口和实体急停检查；公共配置默认不启用真机硬件。
+模型推理由 `RealPolicyRunner` 加载对应 Checkpoint 并调用 `policy.select_action(...)`。当前配置为 30 Hz 控制频率、45 秒单回合上限、最多 1350 个控制步、推理超时 1 秒。正式部署前仍须在本机完成机械臂标定、关节限位、相机、停止入口和实体急停检查；公共配置默认不启用真机硬件。

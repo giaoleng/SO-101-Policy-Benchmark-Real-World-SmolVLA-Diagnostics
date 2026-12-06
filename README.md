@@ -66,8 +66,8 @@ https://github.com/user-attachments/assets/b897b248-aaac-427f-8586-3e0412ba6b23
 
 | Metric | ACT | Diffusion Policy | SmolVLA |
 |---|---:|---:|---:|
-| **Success Rate ↑** | 89% | 80% | **95%** |
-| OOD Success Rate ↑ | 72% | 62% | **83%** |
+| **ID Success Rate ↑** | 89%（89/100） | 80%（80/100） | **95%（95/100）** |
+| OOD Success Rate ↑ | 72%（72/100） | 62%（62/100） | **83%（83/100）** |
 
 
 <a id="demo-real"></a>
@@ -177,7 +177,7 @@ Recovery Failure 视频显示**掉落后没有完成重新定位和重抓**；�
 
 本项目围绕 **SO-101 机械臂** 的抓取放置（Pick-and-Place）操作，完成了**仿真策略基准对比**与**真机示教数据策略评测**两条实验路线。仿真部分比较 ACT、Diffusion Policy 和 SmolVLA；真机部分围绕 Cube → Cup 任务，完成失败模式分析、四种固定策略示教数据采集、SmolVLA 微调训练及统一评测。
 
-- **MuJoCo 仿真实验**：基于开源 LeRobot 数据集，在统一的 SO-101 物理仿真环境中独立完成了 **ACT**、**Diffusion Policy** 与 **SmolVLA** 三种模仿学习策略的训练、超参对齐与分布内/分布外（ID / OOD）闭环评测。
+- **MuJoCo 仿真实验**：基于开源 LeRobot 数据集，在统一的 SO-101 物理仿真环境中独立完成了 **ACT**、**Diffusion Policy** 与 **SmolVLA** 三种模仿学习策略的训练与分布内/分布外（ID / OOD）闭环评测。
 - **SO-101 真机实验**：以 **SmolVLA** 为固定模型，完成 Reach、No Motion 和 Recovery 等失败模式分析，整理 Clean、Randomized、Recovery、Color-varied 四组示教数据，采用 Baseline 与 Improved 两组训练/评测入口。
 
 <a id="project-overview"></a>
@@ -341,6 +341,19 @@ python scripts/convert_lerobot_dataset_v21_to_v30_local.py \
 | **Diffusion Policy** | 条件扩散去噪生成动作序列 | 随机初始化 | 双路图像 + 机器人状态 | `bash scripts/train/train_diffusion.sh` |
 | **SmolVLA** | 视觉-语言-动作大模型 | 预训练权重 `lerobot/smolvla_base` | 双路图像 + 状态 + 文本指令 | `bash scripts/train/finetune_smolvla.sh` |
 
+统一复现配置如下。ACT 的 Python 入口委托同一个 Shell 训练脚本，避免维护两套参数。以下配置用于统一训练入口，不替代历史 Checkpoint 的运行记录。
+
+| 参数 | ACT | Diffusion Policy | SmolVLA |
+|---|---:|---:|---:|
+| Training Steps | 3,000 | 3,000 | 3,000 |
+| Batch Size | 64 | 64 | 64 |
+| Learning Rate | 1e-4 | 1e-4 | 1e-4 |
+| Training Seed | 42 | 42 | 42 |
+| 每次执行动作数 | 10 | 10 | 10 |
+| 预测长度 | 10 | 16 | 10 |
+
+Diffusion Policy 的预测长度使用 16 以满足 U-Net 下采样要求，执行 10 步后重规划；各方法保留其原生优化器和架构。显存要求取决于模型与输入尺寸。
+
 标准 `lerobot-train` 调用示例：
 
 ```bash
@@ -349,6 +362,8 @@ lerobot-train \
   --dataset.repo_id=local/so101_sim \
   --dataset.root=data/so101_sim \
   --policy.type=act \
+  --policy.chunk_size=10 --policy.n_action_steps=10 --policy.optimizer_lr=1e-4 --policy.optimizer_lr_backbone=1e-4 \
+  --steps=3000 --batch_size=64 --seed=42 \
   --policy.device=cuda \
   --policy.push_to_hub=false \
   --output_dir=outputs/train/act
@@ -358,6 +373,8 @@ lerobot-train \
   --dataset.repo_id=local/so101_sim \
   --dataset.root=data/so101_sim \
   --policy.type=diffusion \
+  --policy.horizon=16 --policy.n_action_steps=10 --policy.n_obs_steps=2 --policy.drop_n_last_frames=5 --policy.optimizer_lr=1e-4 \
+  --steps=3000 --batch_size=64 --seed=42 \
   --policy.device=cuda \
   --policy.push_to_hub=false \
   --output_dir=outputs/train/diffusion
@@ -365,6 +382,8 @@ lerobot-train \
 # SmolVLA 微调（固定仿真任务指令）
 lerobot-train \
   --policy.path=lerobot/smolvla_base \
+  --policy.chunk_size=10 --policy.n_action_steps=10 --policy.optimizer_lr=1e-4 --policy.num_steps=10 \
+  --steps=3000 --batch_size=64 --seed=42 \
   --dataset.repo_id=local/so101_sim \
   --dataset.root=data/so101_sim \
   --policy.device=cuda \
@@ -378,20 +397,20 @@ lerobot-train \
 
 评测阶段彻底脱离任何专家控制器，由策略权重根据实时观测独立输出 Action Chunk 并在 MuJoCo 中闭环执行。
 
-**ID / OOD 的具体区别：目标位置的空间分布变化（Spatial Generalization）。** 仿真任务始终为抓取红色方块并放入固定的蓝色收纳盒，不更换任务指令、方块颜色、尺寸、相机、光照或物理参数。
+**ID / OOD 的具体区别：目标与干扰物的整体空间布局变化（Spatial Layout Generalization）。** 仿真任务始终为抓取红色方块并放入固定的蓝色收纳盒，不更换任务指令、方块颜色、尺寸、相机、光照或物理参数。
 
 | 评测条件 | X 采样范围（m） | Y 采样范围（m） | Z 初始高度（m） | 实际实验设置 |
 |---|---|---|---|---|
 | ID | 0.21–0.27 | 0.04–0.16 | 0.815 | 默认 6 × 12 cm 矩形区域内随机生成 |
 | OOD | 0.28–0.34 | 0.04–0.16 | 0.815 | X 方向平移 7 cm，与 ID 区域间隔 1 cm |
 
-ID 坐标来自 `configs/collect_batch.yaml` 和 `scripts/eval/eval_mujoco.py` 的实际默认设置；**OOD 的 X=0.28–0.34 m 是本项目历史实验实际采用并已确认的范围**，不是候选配置。两个区域在 X 方向不重叠。
+ID 与 OOD 采样区域沿 X 方向相隔 1 cm，互不重叠。
 
-环境重置时会在指定范围内同时随机采样**全部四个可移动方块（红色目标及蓝、绿、黄色干扰块）**，而不是只改变红色目标的位置；蓝色收纳盒固定于 (0.25, -0.12, 0.80) m。采样还会受到机械臂近似可达范围、收纳盒排除区和物体间距约束。因此，本实验的 OOD 定义为**目标物体与干扰物整体场景布局的空间分布变化（Spatial Layout Generalization）**，不应描述为只改变目标方块位置的单变量实验。
+环境重置时会在指定范围内同时随机采样**全部四个可移动方块（红色目标及蓝、绿、黄色干扰块）**，而不是只改变红色目标的位置；蓝色收纳盒固定于 (0.25, -0.12, 0.80) m。采样还会受到机械臂近似可达范围、收纳盒排除区和物体间距约束。因此，本实验的 OOD 定义为**目标物体与干扰物整体场景布局的空间分布变化（Spatial Layout Generalization）**，该定义同时覆盖目标与干扰物的位置变化。
 
 
 三种策略均使用相同的 ID/OOD 采样参数、随机种子 42、每种分布 100 个回合及统一成功判定。代码目前只拒绝与默认 ID 完全相同的 OOD 参数，不能自动证明其与训练位置无重叠。
-- **成功判定标准**：$\text{Success} = \text{CorrectTarget} \land \text{SuccessfulGrasp} \land \text{SuccessfulPlacement}$（必须准确抓取红色目标方块、稳定抬起并最终置入蓝色收纳盒内）。
+- **成功判定标准**：红色目标方块完整进入蓝色收纳盒内部、曾被抬升超过初始高度 3.5 cm、与收纳盒接触、夹爪已张开、夹爪尖端高于盒壁顶部 1.5 cm 且夹爪与方块无接触。
 
 使用统一评测脚本 `scripts/eval/eval_mujoco.py` 运行三类模型并导出结构化 JSONL 与 CSV 统计：
 
@@ -635,10 +654,10 @@ Baseline 与 Improved 使用相同的真机环境、相机与复位方式，每�
 | ID (`in_distribution`) | 40 | 红色 Cube 置于标准位置，标准光照 |
 | OOD: New positions | 15 | 方块放置在训练数据未覆盖的新位置，测试空间泛化能力 |
 | OOD: Reduced lighting | 15 | 方块置于标准位置，低光照 |
-| OOD: Different object | 15 | **绿色 Cube**，仅用于 OOD |
+| OOD: Unseen Color | 15 | **绿色 Cube**，仅用于 OOD |
 | OOD: Distractors | 15 | 方块置于标准位置，存在干扰物 |
 
-推理通过 `RealPolicyRunner` 调用 `policy.select_action(...)`；当前控制参数来自 `configs/real/so101.yaml`：**20 Hz 控制频率、45 秒单回合上限、最多 900 步、推理超时 1 秒**。相机采集为 640×480、30 FPS。LeRobot 0.5.1 的 SmolVLA **默认预设**为 Flow Sampling `num_steps=10`、Action Chunk `chunk_size=50`、`n_action_steps=50`，采样循环采用固定时间步的数值积分；实际生效数值仍由加载的 Checkpoint 配置决定。本项目的评测入口没有额外覆盖这些参数。
+推理通过 `RealPolicyRunner` 调用 `policy.select_action(...)`；当前控制参数来自 `configs/real/so101.yaml`：**30 Hz 控制频率、45 秒单回合上限、最多 1350 步、推理超时 1 秒**。相机采集为 640×480、30 FPS。真机统一复现参数采用 [SmolVLA 官方基础模型配置](https://huggingface.co/lerobot/smolvla_base/blob/main/config.json)：Flow Sampling `num_steps=10`、Action Chunk `chunk_size=50`、`n_action_steps=50`。训练入口显式设置这些值，正式评测入口校验加载的 Checkpoint 配置。历史 Checkpoint 实际值以其配置文件为准。
 
 ```bash
 # 先预览 ID 测试计划
@@ -671,7 +690,7 @@ python scripts/real/evaluate_study.py \
 | 外部供电/USB 断连、相机故障、与策略无关的控制程序故障或布场错误 | 经记录和核验后列为无效回合，不纳入有效分母；修复后按原场景补测 |
 | 急停或中断 | 保留原因、原回合编号及已有日志；确认属于外部异常还是策略失败后再决定计分，原因不明时暂不发布该组正式成绩 |
 
-所有原始记录、无效回合和补测原因均保留，不覆盖失败记录。正式报告同时给出尝试次数、有效次数、无效次数及补测次数。两模型采用相同规则。当前运行器会记录中断/错误并停止，汇总器排除未完成回合；上述归因与补测仍需操作者审核，现有脚本不会自动判定根因或恢复执行。仅在有效回合数及编号满足协议后使用 `--strict` 发布结果。
+所有原始记录、无效回合和补测原因均保留，不覆盖失败记录。正式报告同时给出尝试次数、有效次数、无效次数及补测次数。两模型采用相同规则。运行器将明确非法的策略动作标记为策略错误；其他异常由操作者根据日志确认归因。正式 ID/OOD 中归因于策略的异常计为有效失败，其余未完成回合排除；安全停止后通过新日志和 `--start-scored-episode` 继续未计分回合。Recovery 专项仍须确认有效掉落及完整标签。仅在有效回合数及编号满足协议后使用 `--strict` 发布结果。
 
 <a id="real-failure-analysis"></a>
 
@@ -714,7 +733,7 @@ Baseline 与 Improved 的五类正式 ID/OOD 场景评测均已完成。每个�
 | ID | 40 | 75.00%（30/40） | 87.50%（35/40） |
 | OOD: New Positions | 15 | 33.33%（5/15） | 80.00%（12/15） |
 | OOD: Reduced Lighting | 15 | 40.00%（6/15） | 66.67%（10/15） |
-| OOD: Different Object（未见绿色 Cube） | 15 | 46.67%（7/15） | 73.33%（11/15） |
+| OOD: Unseen Color（未见绿色 Cube） | 15 | 46.67%（7/15） | 73.33%（11/15） |
 | OOD: Distractors | 15 | 46.67%（7/15） | 73.33%（11/15） |
 | **OOD 合计** | **60** | **41.67%（25/60）** | **73.33%（44/60）** |
 | **全部场景** | **100** | **55%（55/100）** | **79%（79/100）** |
@@ -751,7 +770,7 @@ python scripts/real/download_study_datasets.py \
 1. **环境与随机种子记录**：复现时完整记录操作系统、Python / PyTorch / CUDA / MuJoCo / LeRobot 版本、GPU 型号及评测 `--seed`（默认 `42`）。
 2. **输入输出特征严格对齐**：确保训练与推理阶段使用完全一致的相机特征名（如 `observation.images.top` / `observation.images.wrist`）、图像分辨率、控制频率及归一化统计量（`meta/stats.json`）。
 3. **Sim-to-Real 边界说明**：本项目仿真任务为「红方块 → 蓝盒子」（使用仿真训练数据集），真机任务为「单方块 → 杯子」（基于自主遥操作采集），两者在视觉成像、接触摩擦、控制延迟及容器几何上均存在差异，评测结果各自独立分析，不直接混同为单一的 Sim-to-Real Gap。
-4. **控制变量原则**：仿真多策略对比固定相同的初始随机状态集合与最大超时步数；真机不同条件评测固定相同的相机机位、光照环境与机械臂复位零点。
+4. **控制变量原则**：仿真多策略对比固定相同的初始随机状态集合与最大超时步数；真机评测固定相机机位、机械臂复位零点和任务定义，仅改变各评测场景指定的变量。
 
 ---
 

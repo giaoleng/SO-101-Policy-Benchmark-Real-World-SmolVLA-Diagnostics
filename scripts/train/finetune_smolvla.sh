@@ -23,8 +23,13 @@ cmd=(lerobot-train
   "--policy.push_to_hub=false"
   "--output_dir=${OUTPUT_DIR:-${SO101_REPO_ROOT}/outputs/train/smolvla}"
   "--job_name=${JOB_NAME:-so101_smolvla}"
-  "--steps=${TRAIN_STEPS:-20000}"
-  "--batch_size=${BATCH_SIZE:-2}"
+  "--steps=${TRAIN_STEPS:-3000}"
+  "--batch_size=${BATCH_SIZE:-64}"
+  "--policy.chunk_size=10"
+  "--policy.n_action_steps=10"
+  "--policy.optimizer_lr=1e-4"
+  "--policy.num_steps=10"
+  "--seed=${TRAIN_SEED:-42}"
 )
 if [[ -n "${SMOLVLA_RENAME_MAP:-}" ]]; then
   cmd+=("--rename_map=${SMOLVLA_RENAME_MAP}")

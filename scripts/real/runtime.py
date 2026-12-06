@@ -142,6 +142,10 @@ def validate_files(cfg):
     return model_cfg, info
 
 
+class PolicyActionError(ValueError):
+    """模型输出非法动作（与硬件反馈异常区分）。"""
+
+
 class ActionGuard:
     def __init__(self, control):
         self.control = control
@@ -154,11 +158,14 @@ class ActionGuard:
 
     def filter(self, action, observation, dt):
         if set(action) != set(JOINTS):
-            raise ValueError('动作键必须精确覆盖六个真机关节')
+            raise PolicyActionError('动作键必须精确覆盖六个真机关节')
         dt = min(max(finite(dt, 'dt'), 0.), 2. / self.control['fps'])
         output = {}
         for key in JOINTS:
-            target = finite(action[key], key)
+            try:
+                target = finite(action[key], key)
+            except (ValueError, TypeError) as exc:
+                raise PolicyActionError(f'策略输出非法动作：{key}') from exc
             current = finite(observation[key], f'observation.{key}')
             low, high = self.control['joint_limits'][key]
             if not low <= current <= high:
