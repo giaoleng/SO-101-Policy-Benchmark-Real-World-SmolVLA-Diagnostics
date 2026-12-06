@@ -56,6 +56,14 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(rows[0]['control_steps'], 2)
         self.assertEqual(rows[1]['inference_ms'], [2.5, 2.5])
 
+    def test_episode_policy_seed_matches_scene_seed(self):
+        rows, seeds = [], []
+        rollout.run_evaluation(FakeEnv(), lambda step: ([0]*6, 1.), lambda: None,
+                               num_trials=2, hz=20, timeout_s=1, seed=42,
+                               timeout_clock='sim', seed_policy=seeds.append, record=rows.append)
+        self.assertEqual(seeds, [42, 43])
+        self.assertEqual(seeds, [row['seed'] for row in rows])
+
     def test_timeout_counts_as_completed_failure(self):
         rows = []; result = self.run_env(FakeEnv(success_after=100), rows.append)
         self.assertEqual(result['timeouts'], 1)

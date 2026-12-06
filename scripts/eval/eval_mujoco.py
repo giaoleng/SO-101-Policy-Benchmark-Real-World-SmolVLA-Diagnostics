@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import random
 from pathlib import Path
 import subprocess
 import sys
@@ -158,6 +159,15 @@ def check_schema(policy_cfg, dataset_info, *, policy_name, top_feature, wrist_fe
     return features
 
 
+def seed_inference(seed, np, torch):
+    """同步设置环境和随机动作生成器；不强制跨设备逐位确定性。"""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
 def choose_device(flag, torch):
     if flag == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("显式指定 CUDA 但没有可用 GPU，不自动回退 CPU")
@@ -283,7 +293,9 @@ def main(argv=None):
         print("DRY RUN: 不读取 checkpoint / 数据集、不加载 MuJoCo/模型、不使用 GPU")
         return
     import numpy as np
+    import torch
     from mujoco_env.y_env import SimpleEnv
+    seed_inference(args.seed, np, torch)
     for p in (args.checkpoint / "config.json", args.dataset_root / "meta/info.json", args.xml_path):
         if not p.is_file():
             raise FileNotFoundError(p)
@@ -308,7 +320,12 @@ def main(argv=None):
             commit, dirty = None, None
         files = ("scripts/eval/eval_mujoco.py", "scripts/eval/act_rollout.py", "mujoco_env/y_env.py")
         checksums = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in files}
+        with (args.checkpoint / "model.safetensors").open("rb") as handle:
+            model_sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
+        config_sha256 = hashlib.sha256((args.checkpoint / "config.json").read_bytes()).hexdigest()
         recorder = JsonlRecorder(args.output, {
+            "checkpoint_sha256": model_sha256, "checkpoint_config_sha256": config_sha256,
+            "evaluation_seed": args.seed,
             "split": args.split, "checkpoint": str(args.checkpoint), "dataset_root": str(args.dataset_root),
             "task": args.task, "control_hz": args.hz, "timeout_s": args.timeout_s,
             "action_semantics": args.action_semantics, "processors": args.processors,
@@ -324,6 +341,7 @@ def main(argv=None):
             env, adapter.select_action, adapter.reset, policy_name=args.policy,
             num_trials=args.num_trials, hz=args.hz, timeout_s=args.timeout_s,
             seed=args.seed, timeout_clock=args.timeout_clock, record=recorder,
+            seed_policy=lambda episode_seed: seed_inference(episode_seed, np, torch),
         )
         print(json.dumps({"policy": args.policy, "split": args.split, **result}, ensure_ascii=False))
     finally:

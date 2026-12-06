@@ -35,11 +35,11 @@ ACT、Diffusion Policy 和 SmolVLA 的训练与 MuJoCo 闭环评测均已完成�
 
 | 策略 | 核心方法 | 初始化方式 |
 |---|---|---|
-| ACT | Transformer + Action Chunking | 随机初始化 |
+| ACT | Transformer + Action Chunking | ImageNet 预训练 ResNet18 + 随机初始化策略网络 |
 | Diffusion Policy | 条件扩散去噪生成动作序列 | 随机初始化 |
 | SmolVLA | 视觉-语言-动作策略 | 基于预训练权重微调 |
 
-三种策略使用统一的任务定义、数据集与闭环评测环境。SmolVLA 使用预训练权重微调，ACT 和 Diffusion Policy 从头训练；比较结果时应保留这一训练初始化差异，不将性能差异简单归因于网络架构本身。
+三种策略使用统一的任务定义、数据集与闭环评测环境。SmolVLA 使用预训练 VLA 权重微调，ACT 采用 ImageNet 预训练视觉编码器并随机初始化策略网络（[LeRobot 0.5.1 默认配置](https://github.com/huggingface/lerobot/blob/v0.5.1/src/lerobot/policies/act/configuration_act.py)），Diffusion Policy 随机初始化；比较结果时应保留这一训练初始化差异，不将性能差异简单归因于网络架构本身。
 
 ## 统一训练入口
 
@@ -60,7 +60,7 @@ bash scripts/train/finetune_smolvla.sh
 
 ## 统一闭环评测
 
-三种策略通过 `scripts/eval/eval_mujoco.py` 接入同一仿真环境和 Episode 调度，逐回合结果由 `scripts/eval/summarize_rollouts.py` 汇总。
+三种策略通过 `scripts/eval/eval_mujoco.py` 接入同一仿真环境和 Episode 调度，复现时按 `42 + episode` 同步设置 Python、NumPy、PyTorch 与 CUDA 随机种子。逐回合结果由 `scripts/eval/summarize_rollouts.py` 汇总；拒绝重复回合与混合 Checkpoint，`--strict` 校验每组 100 个有效回合、种子及模型权重/配置指纹。仿真状态为六维末端位姿，而真机状态为五关节角度与夹爪标定百分比，不能混用。
 
 ```bash
 python scripts/eval/eval_mujoco.py --policy act \

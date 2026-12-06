@@ -46,6 +46,28 @@ class TestSummary(unittest.TestCase):
             with self.subTest(event=event), self.assertRaises(ValueError):
                 mod.summarize([event])
 
+    def test_reject_duplicate_and_mixed_checkpoint(self):
+        first = dict(policy='act', split='id', success=True, episode=0, seed=42,
+                     checkpoint='model', checkpoint_sha256='a', checkpoint_config_sha256='c')
+        with self.assertRaisesRegex(ValueError, 'duplicate episode'):
+            mod.summarize([first, dict(first)])
+        with self.assertRaisesRegex(ValueError, 'mixed checkpoint'):
+            mod.summarize([first, dict(first, episode=1, seed=43, checkpoint_sha256='b')])
+        with self.assertRaisesRegex(ValueError, 'mixed checkpoint'):
+            mod.summarize([first, dict(first, split='ood', checkpoint_config_sha256='d')])
+        self.assertEqual(mod.summarize([first, dict(first, episode=1, seed=43,
+                                                    checkpoint='copied-model')])[0]['episodes'], 2)
+
+    def test_strict_protocol(self):
+        rows = [dict(policy='act', split='id', success=i < 89, episode=i,
+                     seed=42+i, evaluation_seed=42, checkpoint_sha256='a',
+                     checkpoint_config_sha256='c') for i in range(100)]
+        self.assertEqual(mod.summarize(rows, strict=True)[0]['success_rate_pct'], 89.)
+        with self.assertRaisesRegex(ValueError, '100 scored'):
+            mod.summarize(rows[:-1], strict=True)
+        with self.assertRaises(ValueError):
+            mod.summarize([dict(row, evaluation_seed=43) for row in rows], strict=True)
+
     def test_wilson(self):
         lo, hi = mod.wilson_interval(0, 20)
         self.assertLess(lo, hi)
