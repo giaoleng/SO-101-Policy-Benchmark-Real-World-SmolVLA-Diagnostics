@@ -24,7 +24,7 @@ policy:
   type: smolvla  # 真机当前实验仅使用 SmolVLA
   checkpoint: ./checkpoints/real_smolvla/pretrained_model  # 部署前替换为本机已训练并核验的权重路径
   dataset_root: ./data/real_so101
-  device: cpu
+  device: cuda
   # 真机训练和推理必须共用此语义；不自动转换MuJoCo关节弧度。
   action_semantics: so101_degrees_gripper_percent
   processors: saved  # saved:加载checkpoint中的processor；dataset:用本地stats重建

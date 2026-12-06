@@ -9,6 +9,8 @@ if [[ "${1:-}" == "--dry-run" ]]; then
   shift
 fi
 SO101_EXTRA_ARGS=("$@")
+export DATASET_ROOT="${DATASET_ROOT:-${SO101_REPO_ROOT}/data/red_cube_blue_box}"
+export DATASET_REPO_ID="${DATASET_REPO_ID:-local/so101_red_cube_blue_box}"
 
 so101_required_environment() {
   if [[ -z "${DATASET_ROOT:-}" || -z "${DATASET_REPO_ID:-}" ]]; then
