@@ -382,9 +382,9 @@ lerobot-train \
   --policy.push_to_hub=false \
   --output_dir=outputs/train/diffusion
 
-# SmolVLA 微调（固定仿真任务指令）
-lerobot-train \
-  --policy.path=lerobot/smolvla_base \
+# SmolVLA 微调（固定仿真任务指令；使用本地基础权重路径）
+python scripts/train/smolvla_two_camera.py lerobot-train \
+  --policy.path=/path/to/smolvla_base \
   --rename_map='{"observation.images.front":"observation.images.camera1","observation.images.wrist":"observation.images.camera2"}' \
   --policy.chunk_size=10 --policy.n_action_steps=10 --policy.optimizer_lr=1e-4 --policy.num_steps=10 \
   --steps=30000 --batch_size=64 --seed=42 \
@@ -458,7 +458,7 @@ python scripts/eval/summarize_rollouts.py outputs/eval/act_id_seed42.jsonl \
   --strict --csv outputs/eval/act_id_seed42.csv
 ```
 
-> `--front-feature` 与 `--wrist-feature` 指定训练数据相机键，默认 Front/Wrist；SmolVLA 自动对齐 `camera1` / `camera2`，自定义映射可通过 `--rename-map` 指定。旧 Top/Side 数据需显式选择相应相机配置。无保存处理器时可用 `--processors dataset` 从本地统计量构建处理器。ACT 默认训练输出 `outputs/train/act/checkpoints/last/pretrained_model`，部署兼容入口使用同一统一评测器。
+> `--front-feature` 与 `--wrist-feature` 指定训练数据相机键，默认 Front/Wrist；SmolVLA 仅保留 `camera1`（Front）/ `camera2`（Wrist），训练和推理使用双相机配置，原始基础权重文件保持不变；自定义映射可通过 `--rename-map` 指定。旧 Top/Side 数据需显式选择相应相机配置。无保存处理器时可用 `--processors dataset` 从本地统计量构建处理器。ACT 默认训练输出 `outputs/train/act/checkpoints/last/pretrained_model`，部署兼容入口使用同一统一评测器。
 
 <a id="sim-metrics"></a>
 

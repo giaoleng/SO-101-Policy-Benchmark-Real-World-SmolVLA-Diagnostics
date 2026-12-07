@@ -10,6 +10,7 @@ from pathlib import Path
 import time
 
 from scripts.real.task_conditioning import TaskConditioner
+from scripts.train.smolvla_two_camera import two_camera_config, apply_camera_config, CAMERA3
 
 ROOT = Path(__file__).resolve().parents[2]
 JOINTS = tuple(f'{name}.pos' for name in
@@ -91,7 +92,7 @@ def plan(cfg, target_id):
 
 def validate_files(cfg):
     policy = cfg['policy']; checkpoint = Path(policy['checkpoint'])
-    model_cfg = json.loads((checkpoint / 'config.json').read_text(encoding='utf-8'))
+    model_cfg = two_camera_config(json.loads((checkpoint / 'config.json').read_text(encoding='utf-8')))
     if model_cfg.get('type') != policy['type']:
         raise ValueError('配置的policy.type与checkpoint config.json不一致')
     if not (checkpoint / 'model.safetensors').is_file():
@@ -104,6 +105,8 @@ def validate_files(cfg):
     if info.get('action_semantics', policy['action_semantics']) != policy['action_semantics']:
         raise ValueError('训练数据动作语义与真机配置不一致')
     features = info['features']
+    if policy['type'] == 'smolvla' and (CAMERA3 in features or 'camera3' in cfg['robot']['cameras']):
+        raise ValueError('项目仅支持 Front/Wrist 双相机')
     for name in ('action', 'observation.state'):
         ft = features.get(name, {})
         if ft.get('shape') != [6] or len(ft.get('names', [])) != 6 or set(ft['names']) != set(JOINTS):
@@ -217,6 +220,7 @@ class RealPolicyRunner:
         self.device = torch.device(cfg['policy']['device'])
         model_path = cfg['policy']['checkpoint']
         model_cfg = PreTrainedConfig.from_pretrained(model_path, local_files_only=True)
+        apply_camera_config(model_cfg, declared)
         model_cfg.device = str(self.device)
         # 完整策略checkpoint会恢复这些权重，避免构造时再次请求基础权重。
         if hasattr(model_cfg, 'pretrained_backbone_weights'):

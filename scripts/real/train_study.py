@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 import subprocess
+from scripts.train.smolvla_two_camera import two_camera_training_command, CAMERA3
 
 from scripts.real.study_protocol import (
     BASELINE_CONDITION, MODEL_CONDITIONS, TRAINING_SEEDS, DEMOS_PER_CONDITION,
@@ -133,11 +134,14 @@ def main(argv=None):
     env = dict(os.environ)
     env['HF_HUB_OFFLINE'] = '1'
     env['TRANSFORMERS_OFFLINE'] = '1'
-    subprocess.run(cmd, env=env, check=True)
+    with two_camera_training_command(cmd) as effective_cmd:
+        subprocess.run(effective_cmd, env=env, check=True)
     checkpoint = args.output / 'checkpoints' / '010000' / 'pretrained_model'
     if not (checkpoint / 'config.json').is_file():
         raise FileNotFoundError(f'Expected final checkpoint missing: {checkpoint}')
     trained_config = json.loads((checkpoint / 'config.json').read_text(encoding='utf-8'))
+    if CAMERA3 in trained_config.get('input_features', {}) or trained_config.get('empty_cameras', 0) != 0:
+        raise ValueError('Trained SmolVLA checkpoint must use only the two project cameras')
     if (trained_config.get('freeze_vision_encoder') is not False or
             trained_config.get('train_expert_only') is not False or
             trained_config.get('train_state_proj') is not True):

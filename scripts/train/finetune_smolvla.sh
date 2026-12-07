@@ -54,4 +54,8 @@ PY
   fi
 fi
 cmd+=("--rename_map=${SMOLVLA_RENAME_MAP}")
-so101_execute "${cmd[@]}" "${SO101_EXTRA_ARGS[@]}"
+if [[ "$SO101_DRY_RUN" == 1 ]]; then
+  so101_execute "${cmd[@]}" "${SO101_EXTRA_ARGS[@]}"
+else
+  so101_execute python "$SO101_REPO_ROOT/scripts/train/smolvla_two_camera.py" "${cmd[@]}" "${SO101_EXTRA_ARGS[@]}"
+fi
