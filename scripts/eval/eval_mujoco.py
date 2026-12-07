@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.eval.act_rollout import JsonlRecorder, run_evaluation
+from scripts.train.smolvla_two_camera import two_camera_config, apply_camera_config, CAMERA3
 
 POLICIES = ("act", "diffusion", "smolvla")
 ACTION_SEMANTICS = "joint_radians_gripper_closed_0_1"
@@ -194,7 +195,9 @@ class PolicyAdapter:
         self.build_inference_frame = build_inference_frame
         ckpt = args.checkpoint
         info = json.loads((args.dataset_root / "meta/info.json").read_text(encoding="utf-8"))
-        cfg = json.loads((ckpt / "config.json").read_text(encoding="utf-8"))
+        cfg = two_camera_config(json.loads((ckpt / "config.json").read_text(encoding="utf-8")))
+        if args.policy == "smolvla" and CAMERA3 in info["features"]:
+            raise ValueError("项目仅支持 Front/Wrist 双相机数据")
         source, targets, self.rename_map = camera_mapping(
             cfg, info, policy_name=args.policy, top_feature=args.top_feature,
             wrist_feature=args.wrist_feature, rename_map=args.rename_map)
@@ -219,6 +222,7 @@ class PolicyAdapter:
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
         policy_cfg = PreTrainedConfig.from_pretrained(str(ckpt), local_files_only=True)
+        apply_camera_config(policy_cfg, cfg)
         policy_cfg.device = str(self.device)
         if hasattr(policy_cfg, "pretrained_backbone_weights"):
             policy_cfg.pretrained_backbone_weights = None

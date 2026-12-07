@@ -132,6 +132,21 @@ class UnifiedEvaluation(unittest.TestCase):
         ])
         self.assertEqual(options.split, "ood")
 
+    def test_smolvla_two_camera_config(self):
+        from scripts.train.smolvla_two_camera import two_camera_config, apply_camera_config
+        from types import SimpleNamespace
+        data = schema()["config"]
+        data["input_features"]["observation.images.camera1"] = data["input_features"].pop("observation.images.top")
+        data["input_features"]["observation.images.camera2"] = data["input_features"].pop("observation.images.wrist")
+        data["input_features"]["observation.images.camera3"] = {"type": "VISUAL", "shape": [3, 128, 128]}
+        effective = two_camera_config(data)
+        self.assertIn("observation.images.camera3", data["input_features"])
+        self.assertNotIn("observation.images.camera3", effective["input_features"])
+        model = SimpleNamespace(input_features=dict(data["input_features"]), empty_cameras=1)
+        apply_camera_config(model, effective)
+        self.assertEqual(set(model.input_features), set(effective["input_features"]))
+        self.assertEqual(model.empty_cameras, 0)
+
     def test_smolvla_camera_mapping(self):
         data = schema()
         cfg, info = data["config"], data["dataset"]
